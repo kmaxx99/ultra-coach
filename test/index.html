@@ -17,7 +17,7 @@
 <h1>Übergabetest</h1>
 <div id="out" class="box">Prüfe …</div>
 <div id="store" class="box"></div>
-<small>Diese Seite zeigt keine Gesundheitswerte an, nur Größen und Feldnamen. Gespeichert wird nur auf diesem iPhone.</small>
+<small>Testseite Version 4. Diese Seite zeigt keine Gesundheitswerte an, nur Größen und Feldnamen. Gespeichert wird nur auf diesem iPhone.</small>
 <script>
 "use strict";
 const out = document.getElementById("out");
@@ -85,7 +85,7 @@ async function main() {
     }
     history.replaceState(null, "", location.pathname);
   } else {
-    out.innerHTML = `<span class="warn">Keine Daten übergeben.</span><br><small>Öffne die Seite über den Kurzbefehl.</small>`;
+    out.innerHTML = `<span class="warn">Keine Daten übergeben.</span><br><small>Öffne die Seite über den Kurzbefehl.</small><br><small>Empfangener Anfang: ${location.hash ? location.hash.slice(0, 3) : "(nichts)"} · Adresslänge ${location.href.length}</small>`;
   }
   const all = await tx(db, "readonly", s => s.getAll());
   let persist = "unbekannt";
