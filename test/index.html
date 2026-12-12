@@ -39,8 +39,20 @@ function tx(db, mode, fn) {
     t.onerror = () => reject(t.error);
   });
 }
+function cleanB64(s) {
+  // Mehrfach URL-kodiert? Dann so lange dekodieren, bis kein %XX mehr drin ist.
+  for (let i = 0; i < 3 && /%[0-9A-Fa-f]{2}/.test(s); i++) s = decodeURIComponent(s);
+  s = s.replace(/ /g, "+").replace(/-/g, "+").replace(/_/g, "/").replace(/[\r\n\t]/g, "");
+  const fremd = [...new Set(s.replace(/[A-Za-z0-9+\/=]/g, ""))];
+  s = s.replace(/[^A-Za-z0-9+\/]/g, "");
+  while (s.length % 4) s += "=";
+  return { s, fremd };
+}
+let diagnose = "";
 function decodeB64(b64) {
-  const bin = atob(b64.replace(/\s/g, ""));
+  const { s, fremd } = cleanB64(b64);
+  if (fremd.length) diagnose = "Entfernte Zeichen: " + fremd.map(c => "U+" + c.charCodeAt(0).toString(16).toUpperCase()).join(" ");
+  const bin = atob(s);
   const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
   return new TextDecoder().decode(bytes);
 }
@@ -49,7 +61,7 @@ async function main() {
   const db = await openDb();
   const hash = location.hash;
   if (hash.startsWith("#d=")) {
-    const raw = decodeURIComponent(hash.slice(3));
+    const raw = hash.slice(3);
     try {
       const text = decodeB64(raw);
       const data = JSON.parse(text);
@@ -58,10 +70,10 @@ async function main() {
                                            eintraege: Array.isArray(data) ? data.length : 1 }));
       out.innerHTML = `<b class="ok">Übergabe OK</b><br>${text.length.toLocaleString("de-DE")} Zeichen, ` +
         `${Array.isArray(data) ? data.length + " Einträge" : "1 Objekt"}<br>` +
-        `<small>Felder: ${keys.slice(0, 6).join(", ")}${keys.length > 6 ? " …" : ""}</small>`;
+        `<small>Felder: ${keys.slice(0, 6).join(", ")}${keys.length > 6 ? " …" : ""}</small>` + (diagnose ? `<br><small>${diagnose}</small>` : "");
     } catch (e) {
       out.innerHTML = `<b class="err">Übergabe fehlgeschlagen</b><br>${e.name}: ${e.message}<br>` +
-        `<small>Länge der Adresse: ${location.href.length} Zeichen</small>`;
+        `<small>Länge der Adresse: ${location.href.length} Zeichen</small>` + (diagnose ? `<br><small>${diagnose}</small>` : "") + `<br><small>Anfang: ${location.hash.slice(3, 12).replace(/[A-Za-z0-9]/g, "a")}</small>`;
     }
     history.replaceState(null, "", location.pathname);
   } else {
