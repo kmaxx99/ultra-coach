@@ -1,6 +1,6 @@
 // Gemeinsame Typen der Regelengine. Datumswerte sind immer 'YYYY-MM-DD' (lokales Datum).
 
-export type Sport = "lauf" | "trail" | "rad" | "stepper" | "laufband_steigung" | "kraft" | "ruhe";
+export type Sport = "lauf" | "trail" | "rad" | "stepper" | "laufband_steigung" | "kraft" | "sonstiges" | "ruhe";
 export type Zone = "Z1" | "Z2" | "Z3" | "Z4" | "Z5";
 export type Krankheit = "keins" | "leicht" | "deutlich";
 export type Ampel = "gruen" | "gelb" | "rot";

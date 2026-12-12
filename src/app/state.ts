@@ -5,7 +5,8 @@ import { empfehle } from "../engine/decide";
 import { einheitAm, planeWocheUm } from "../engine/replan";
 import { plusTage } from "../engine/datum";
 import { gesamtPlan } from "../plan/macroplan";
-import { alle, hole, speichere } from "./db";
+import { alle, entferne, hole, speichere } from "./db";
+import type { GarminDaten } from "./garmin";
 
 export interface Daten {
   checkins: CheckIn[];
@@ -71,4 +72,30 @@ export async function setzeStatus(e: Einheit, status: Status, heuteDatum: string
 
 export async function speichereAktivitaet(a: Aktivitaet): Promise<void> {
   await speichere("aktivitaet", a);
+}
+
+/** Garmin-Daten übernehmen: Tageswerte zusammenführen, Einheiten speichern, Plan als erledigt markieren. */
+export async function uebernehmeGarmin(g: GarminDaten, heuteDatum: string): Promise<string> {
+  const d = await ladeDaten();
+  const alt = new Map(d.tageswerte.map((t) => [t.datum, t]));
+  for (const t of g.tageswerte) {
+    const neu = { ...(alt.get(t.datum) ?? {}), ...Object.fromEntries(Object.entries(t).filter(([, v]) => v != null)) } as Tageswerte;
+    await speichere("tageswerte", neu);
+  }
+  const garminTage = new Set(g.aktivitaeten.map((a) => a.datum));
+  for (const a of d.aktivitaeten) if (a.quelle === "manuell" && garminTage.has(a.datum)) await entferne("aktivitaet", a.id!);
+  for (const a of g.aktivitaeten) await speichere("aktivitaet", a);
+  let erledigt = 0;
+  for (const e of d.plan) {
+    if (garminTage.has(e.datum) && e.datum <= heuteDatum && e.sport !== "ruhe" && (e.status === "geplant" || e.status === "geaendert")) {
+      await speichere("plan", { ...e, status: "erledigt" });
+      erledigt++;
+    }
+  }
+  // Gibt es heute schon einen Check-in, wird die Empfehlung mit den neuen Werten neu berechnet.
+  const checkin = d.checkins.find((c) => c.datum === heuteDatum);
+  if (checkin) await berechneEmpfehlung(await ladeDaten(), checkin);
+  const teile = [`${g.tageswerte.length} ${g.tageswerte.length === 1 ? "Tag" : "Tage"} Werte`, `${g.aktivitaeten.length} ${g.aktivitaeten.length === 1 ? "Einheit" : "Einheiten"}`];
+  if (erledigt) teile.push(`${erledigt} geplante Einheit${erledigt > 1 ? "en" : ""} als erledigt markiert`);
+  return `Garmin-Daten übernommen: ${teile.join(", ")}.`;
 }

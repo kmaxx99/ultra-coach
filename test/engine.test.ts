@@ -322,3 +322,13 @@ describe("Makroplan", () => {
     expect(wocheZu("2026-12-12")).toBeUndefined();
   });
 });
+
+describe("Kurze Datenhistorie", () => {
+  it("prüft das Belastungsverhältnis erst ab 28 Tagen Daten und sagt das", () => {
+    const basis = eingabe(SO);
+    const kurz = basis.aktivitaeten.filter((a) => a.datum >= plusTage(SO, -10));
+    const r = empfehle({ ...basis, tageswerte: basis.tageswerte.filter((t) => t.datum >= plusTage(SO, -10)), aktivitaeten: [...kurz, { datum: plusTage(SO, -1), sport: "rad", dauerMin: 240, rpe: 8 }] });
+    expect(regeln(r)).not.toContain("acwr_gesamt");
+    expect(r.hinweise.join(" ")).toMatch(/Belastungsverhältnis noch nicht geprüft/);
+  });
+});

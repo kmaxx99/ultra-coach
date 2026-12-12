@@ -111,9 +111,13 @@ export function empfehle(e: Eingabe): Empfehlung {
   }
 
   // 6./7. Belastungsverhältnis akut zu chronisch
+  const fruehestes = [...e.tageswerte, ...e.aktivitaeten].reduce((m, x) => (x.datum < m ? x.datum : m), e.datum);
+  const historieOk = fruehestes <= plusTage(e.datum, -28);
   const gesamt = acwr(e.aktivitaeten, e.datum, (a) => last(a, k).wert);
   const lauf = acwr(e.aktivitaeten, e.datum, laufMech);
-  if (gesamt.verhaeltnis != null && gesamt.verhaeltnis > k.acwrGrenze) {
+  if (!historieOk) {
+    z.hinweise.push(`Belastungsverhältnis noch nicht geprüft: Daten erst seit ${fruehestes}, nötig sind 28 Tage.`);
+  } else if (gesamt.verhaeltnis != null && gesamt.verhaeltnis > k.acwrGrenze) {
     z.umfang *= k.acwrUmfangFaktor;
     treffer("acwr_gesamt", `Belastung der letzten 7 Tage ist ${r1(gesamt.verhaeltnis)} x so hoch wie im 4-Wochen-Schnitt (Grenze ${k.acwrGrenze}).`, `Umfang ${Math.round((1 - k.acwrUmfangFaktor) * 100)} % weniger.`);
   } else if (lauf.verhaeltnis != null && lauf.verhaeltnis > k.acwrGrenze) {

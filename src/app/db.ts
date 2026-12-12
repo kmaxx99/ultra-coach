@@ -29,6 +29,7 @@ function tx<T>(store: StoreName, mode: IDBTransactionMode, fn: (s: IDBObjectStor
 export const alle = <T>(s: StoreName) => tx<T[]>(s, "readonly", (o) => o.getAll() as IDBRequest<T[]>).then((r) => r ?? []);
 export const hole = <T>(s: StoreName, key: string) => tx<T>(s, "readonly", (o) => o.get(key) as IDBRequest<T>);
 export const speichere = (s: StoreName, wert: object) => tx(s, "readwrite", (o) => { o.put(wert); }).then(() => undefined);
+export const entferne = (s: StoreName, key: string) => tx(s, "readwrite", (o) => { o.delete(key); }).then(() => undefined);
 export const leere = (s: StoreName) => tx(s, "readwrite", (o) => { o.clear(); }).then(() => undefined);
 
 export async function exportiere(): Promise<Record<string, unknown>> {

@@ -5,9 +5,10 @@ import { acwr, baseline, last, laufMech } from "../engine/metrics";
 import { plusTage, tageZwischen, wochenStart } from "../engine/datum";
 import { MAKROPLAN, RENNTAG, wocheZu } from "../plan/macroplan";
 import { exportiere, importiere, loescheAlles, speichere } from "./db";
-import { berechneEmpfehlung, geplantAm, heute, ladeDaten, setzeStatus, speichereAktivitaet, type Daten } from "./state";
+import { berechneEmpfehlung, geplantAm, heute, ladeDaten, setzeStatus, speichereAktivitaet, uebernehmeGarmin, type Daten } from "./state";
+import { leseHash, werteGarminAus } from "./garmin";
 
-const VERSION = "M5 · 1";
+const VERSION = "M6 · 1";
 type Ansicht = "heute" | "checkin" | "woche" | "fortschritt" | "mehr";
 
 let daten: Daten;
@@ -36,7 +37,7 @@ function dauerText(min: number) {
   if (min < 90) return `${min} min`;
   return `${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")} h`;
 }
-const SPORT: Record<string, string> = { lauf: "Laufen", trail: "Trail", rad: "Rad", stepper: "Stepper", laufband_steigung: "Laufband", kraft: "Kraft", ruhe: "Ruhe" };
+const SPORT: Record<string, string> = { sonstiges: "Sonstiges", lauf: "Laufen", trail: "Trail", rad: "Rad", stepper: "Stepper", laufband_steigung: "Laufband", kraft: "Kraft", ruhe: "Ruhe" };
 const STATUS: Record<Status, string> = { geplant: "geplant", erledigt: "erledigt", geaendert: "angepasst", ausgelassen: "ausgelassen", abgebrochen: "abgebrochen", verschoben: "ausgelassen, verschoben", gestrichen: "entfällt" };
 const ORTE: [string, string][] = [["knie", "Knie"], ["achillessehne", "Achillessehne"], ["wade", "Wade"], ["schienbein", "Schienbein"], ["fuss", "Fuß"], ["huefte", "Hüfte"], ["ruecken", "Rücken"], ["andere", "Andere"]];
 const ortName = (o?: string) => ORTE.find(([k]) => k === o)?.[1] ?? o ?? "";
@@ -78,6 +79,11 @@ function ansichtHeute() {
   let html = kopf(d);
   if (meldung) html += `<div class="meldung">${esc(meldung)}</div>`;
 
+  const tw = daten.tageswerte.find((t) => t.datum === d);
+  const garmin = tw
+    ? [tw.hrv != null ? `HRV ${tw.hrv} ms` : "", tw.ruhepuls != null ? `Ruhepuls ${tw.ruhepuls}` : "", tw.schlafS != null ? `Schlaf ${dauerText(Math.round(tw.schlafS / 60))}` : ""].filter(Boolean).join(" · ")
+    : "";
+  html += `<div class="garmin leise">${garmin ? `Garmin heute: ${esc(garmin)}` : "Noch keine Garmin-Werte für heute. Starte den Kurzbefehl „Ultra Coach“."}</div>`;
   if (!emp) {
     html += `<section class="karte">
       <div class="label">Geplant</div>
@@ -480,5 +486,29 @@ async function exportDatei() {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
+// ---------- Garmin-Übergabe aus der Adresse ----------
+async function pruefeUebergabe(): Promise<string> {
+  if (!/^#(j|z)=/.test(location.hash)) return "";
+  const hash = location.hash;
+  // Daten sofort aus der Adresse entfernen, damit sie nicht im Verlauf stehen bleiben.
+  history.replaceState(null, "", location.pathname + location.search);
+  try {
+    const werte = await leseHash(hash);
+    if (!werte) return "";
+    const g = werteGarminAus(werte);
+    if (!g.tageswerte.length && !g.aktivitaeten.length) return "Garmin-Übergabe angekommen, aber keine bekannten Werte gefunden.";
+    return await uebernehmeGarmin(g, heute());
+  } catch (e) {
+    return `Garmin-Übergabe fehlgeschlagen: ${(e as Error).message} (Länge ${hash.length} Zeichen)`;
+  }
+}
+
+window.addEventListener("hashchange", async () => {
+  const text = await pruefeUebergabe();
+  if (text) { ansicht = "heute"; await neuLaden(text); }
+});
+
 // ---------- Start ----------
-neuLaden().catch((e) => { app.innerHTML = `<div class="arzt">Speicher konnte nicht geöffnet werden: ${esc((e as Error).message)}</div>`; });
+pruefeUebergabe()
+  .then((text) => neuLaden(text))
+  .catch((e) => { app.innerHTML = `<div class="arzt">Speicher konnte nicht geöffnet werden: ${esc((e as Error).message)}</div>`; });

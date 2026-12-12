@@ -125,3 +125,4 @@ nav {
 nav button { flex: 1; flex-direction: column; background: none; border-radius: 0; font-size: .72rem; color: var(--leise); padding: 6px 0 8px; gap: 2px; }
 nav button span { font-size: 1.2rem; line-height: 1; }
 nav button[aria-current="true"] { color: var(--blau); }
+.garmin { margin: -4px 0 12px; }
