@@ -45,6 +45,7 @@ function cleanB64(s) {
   s = s.replace(/ /g, "+").replace(/-/g, "+").replace(/_/g, "/").replace(/[\r\n\t]/g, "");
   const fremd = [...new Set(s.replace(/[A-Za-z0-9+\/=]/g, ""))];
   s = s.replace(/[^A-Za-z0-9+\/]/g, "");
+  if (s.length % 4 === 1) { diagnose += " Rest " + (s.length % 4) + " abgeschnitten."; s = s.slice(0, -1); }
   while (s.length % 4) s += "=";
   return { s, fremd };
 }
@@ -60,10 +61,17 @@ function decodeB64(b64) {
 async function main() {
   const db = await openDb();
   const hash = location.hash;
-  if (hash.startsWith("#d=")) {
+  if (hash.startsWith("#d=") || hash.startsWith("#j=")) {
     const raw = hash.slice(3);
     try {
-      const text = decodeB64(raw);
+      let text;
+      if (hash.startsWith("#j=")) {
+        text = raw;
+        for (let i = 0; i < 3 && /%[0-9A-Fa-f]{2}/.test(text); i++) text = decodeURIComponent(text);
+        diagnose = "Variante: JSON direkt";
+      } else {
+        text = decodeB64(raw);
+      }
       const data = JSON.parse(text);
       const keys = Array.isArray(data) ? Object.keys(data[0] || {}) : Object.keys(data);
       await tx(db, "readwrite", s => s.put({ zeit: new Date().toISOString(), zeichen: text.length,
