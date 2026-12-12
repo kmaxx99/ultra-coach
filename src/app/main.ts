@@ -1,0 +1,484 @@
+// Oberfläche: Heute, Check-in, Woche, Fortschritt, Mehr. Reines DOM, kein Framework.
+import type { Aktivitaet, CheckIn, Einheit, Empfehlung, Krankheit, Status } from "../engine/types";
+import { STANDARD_KONFIG, type RegelKonfig } from "../engine/config";
+import { acwr, baseline, last, laufMech } from "../engine/metrics";
+import { plusTage, tageZwischen, wochenStart } from "../engine/datum";
+import { MAKROPLAN, RENNTAG, wocheZu } from "../plan/macroplan";
+import { exportiere, importiere, loescheAlles, speichere } from "./db";
+import { berechneEmpfehlung, geplantAm, heute, ladeDaten, setzeStatus, speichereAktivitaet, type Daten } from "./state";
+
+const VERSION = "M5 · 1";
+type Ansicht = "heute" | "checkin" | "woche" | "fortschritt" | "mehr";
+
+let daten: Daten;
+let ansicht: Ansicht = "heute";
+let wocheVersatz = 0;
+let meldung = "";
+let rueckmeldung: { status: Status; dauer: number; rpe: number } | null = null;
+let loeschenBestaetigen = false;
+let entwurf: CheckIn;
+let balkenInfo = "";
+
+const app = document.getElementById("app")!;
+const nav = document.getElementById("nav")!;
+
+// ---------- Hilfen ----------
+const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+const zahl = (n: number, st = 1) => n.toLocaleString("de-DE", { maximumFractionDigits: st });
+const WT = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
+const MON = ["Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sep.", "Okt.", "Nov.", "Dez."];
+function datumKurz(d: string) {
+  const x = new Date(d + "T00:00:00Z");
+  return `${WT[x.getUTCDay()]}, ${x.getUTCDate()}. ${MON[x.getUTCMonth()]}`;
+}
+function dauerText(min: number) {
+  if (min <= 0) return "";
+  if (min < 90) return `${min} min`;
+  return `${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")} h`;
+}
+const SPORT: Record<string, string> = { lauf: "Laufen", trail: "Trail", rad: "Rad", stepper: "Stepper", laufband_steigung: "Laufband", kraft: "Kraft", ruhe: "Ruhe" };
+const STATUS: Record<Status, string> = { geplant: "geplant", erledigt: "erledigt", geaendert: "angepasst", ausgelassen: "ausgelassen", abgebrochen: "abgebrochen", verschoben: "ausgelassen, verschoben", gestrichen: "entfällt" };
+const ORTE: [string, string][] = [["knie", "Knie"], ["achillessehne", "Achillessehne"], ["wade", "Wade"], ["schienbein", "Schienbein"], ["fuss", "Fuß"], ["huefte", "Hüfte"], ["ruecken", "Rücken"], ["andere", "Andere"]];
+const ortName = (o?: string) => ORTE.find(([k]) => k === o)?.[1] ?? o ?? "";
+
+function zoneText(e: Einheit) {
+  if (e.zone === "-") return "";
+  return e.zone === "Z1-Z2" ? "Zone 1–2" : `Zone ${e.zone.slice(1)}`;
+}
+
+function einheitKarte(e: Einheit, gross = false) {
+  const details = [SPORT[e.sport], dauerText(e.dauerMin), zoneText(e), e.distanzKm ? `${zahl(e.distanzKm)} km` : "", e.hmAuf ? `${e.hmAuf} Hm` : ""].filter(Boolean).join(" · ");
+  return `<div class="einheit ${gross ? "gross" : ""}">
+    <div class="titel">${esc(e.titel)}${e.istSchluessel ? ' <span class="badge schluessel">Schlüsseleinheit</span>' : ""}</div>
+    ${e.sport !== "ruhe" ? `<div class="meta">${esc(details)}</div>` : ""}
+    ${e.struktur?.length ? `<ul class="struktur">${e.struktur.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>` : ""}
+    ${e.ziel ? `<div class="ziel">${esc(e.ziel)}</div>` : ""}
+  </div>`;
+}
+
+const AMPEL = { gruen: ["●", "Datenlage gut"], gelb: ["▲", "Datenlage eingeschränkt"], rot: ["■", "Datenlage schlecht"] } as const;
+
+function neuerEntwurf(datum: string): CheckIn {
+  const alt = daten.checkins.find((c) => c.datum === datum);
+  return alt ? { ...alt } : { datum, schmerz: false, krankheit: "keins", fieber: false, warnzeichen: false, beine: 3, motivation: 3, gefuehl: 50 };
+}
+
+// ---------- Ansichten ----------
+function kopf(datum: string) {
+  const w = wocheZu(datum);
+  const tage = tageZwischen(datum, RENNTAG);
+  const teil = w ? `Woche ${w.nr} von 20 · ${esc(w.phase)}` : datum < MAKROPLAN[0]!.start ? `Plan startet am ${datumKurz(MAKROPLAN[0]!.start)}` : "";
+  return `<header class="kopf"><div class="datum">${datumKurz(datum)}</div><div class="unter">${teil}${tage >= 0 ? ` · noch ${tage} Tage bis zum Rennen` : ""}</div></header>`;
+}
+
+function ansichtHeute() {
+  const d = heute();
+  const emp = daten.empfehlungen.find((e) => e.datum === d);
+  const geplant = geplantAm(daten, d) ?? daten.plan.find((e) => e.datum === d && e.status === "verschoben");
+  let html = kopf(d);
+  if (meldung) html += `<div class="meldung">${esc(meldung)}</div>`;
+
+  if (!emp) {
+    html += `<section class="karte">
+      <div class="label">Geplant</div>
+      ${geplant ? einheitKarte(geplant) : '<div class="einheit"><div class="titel">Kein Training geplant</div></div>'}
+      <p class="leise">Die Empfehlung für heute kommt nach deinem Check-in.</p>
+      <button class="primaer gross" data-aktion="checkin">Check-in starten</button>
+    </section>`;
+    return html;
+  }
+  html += empfehlungHtml(emp, geplant);
+  return html;
+}
+
+function empfehlungHtml(emp: Empfehlung, geplant?: Einheit) {
+  const [sym, text] = AMPEL[emp.datenlage];
+  const status = geplant?.status;
+  const fertig = status === "erledigt" || status === "ausgelassen" || status === "abgebrochen" || status === "verschoben";
+  let html = "";
+  if (emp.arztHinweis) html += `<div class="arzt" role="alert"><strong>Bitte ärztlich abklären lassen.</strong> Heute kein Training.</div>`;
+  html += `<section class="karte">
+    <div class="zeile"><div class="label">Heute</div><div class="ampel ${emp.datenlage}"><span aria-hidden="true">${sym}</span> ${text}</div></div>
+    ${einheitKarte(emp.einheit, true)}
+    ${emp.geplant && emp.einheit.herkunft === "tagessteuerung" ? `<div class="geplant-war">Geplant war: ${esc(emp.geplant.titel)}${emp.geplant.dauerMin ? `, ${dauerText(emp.geplant.dauerMin)}` : ""}</div>` : ""}
+    ${emp.hinweise.map((h) => `<div class="hinweis">${esc(h)}</div>`).join("")}
+  </section>
+  <section class="karte">
+    <div class="label">Warum?</div>
+    <ol class="regeln">${emp.regeln.map((r) => `<li><div>${esc(r.beschreibung)}</div><div class="wirkung">→ ${esc(r.wirkung)}</div></li>`).join("")}</ol>
+  </section>`;
+
+  if (geplant && emp.einheit.sport !== "ruhe") {
+    if (fertig) {
+      html += status === "verschoben"
+        ? `<section class="karte"><div class="erledigt">Eingetragen: ausgelassen</div><div class="leise">Die Schlüsseleinheit ist auf einen späteren Tag verschoben. Siehe Woche.</div></section>`
+        : `<section class="karte"><div class="erledigt">Eingetragen: ${STATUS[status!]}</div><button class="leise-knopf" data-aktion="status-zurueck">Ändern</button></section>`;
+    } else if (rueckmeldung) {
+      html += `<section class="karte">
+        <div class="label">${rueckmeldung.status === "erledigt" ? "Erledigt" : "Abgebrochen"}</div>
+        <label class="feld">Dauer in Minuten <input type="number" inputmode="numeric" id="rm-dauer" value="${rueckmeldung.dauer}" min="1" max="900"></label>
+        <label class="feld">Anstrengung <span id="rm-rpe-wert">${rueckmeldung.rpe}</span> von 10
+          <input type="range" id="rm-rpe" min="1" max="10" value="${rueckmeldung.rpe}"></label>
+        <div class="knoepfe"><button class="primaer" data-aktion="rm-speichern">Speichern</button><button data-aktion="rm-abbrechen">Abbrechen</button></div>
+      </section>`;
+    } else {
+      html += `<section class="karte"><div class="label">Wie lief es?</div><div class="knoepfe drei">
+        <button class="primaer" data-aktion="rm" data-status="erledigt">Erledigt</button>
+        <button data-aktion="rm" data-status="abgebrochen">Abgebrochen</button>
+        <button data-aktion="ausgelassen">Ausgelassen</button></div></section>`;
+    }
+  }
+  html += `<button class="leise-knopf" data-aktion="checkin">Check-in ändern</button>`;
+  return html;
+}
+
+function segment(feld: string, werte: [string | number, string][], aktiv: unknown) {
+  return `<div class="segment" role="group">${werte.map(([w, t]) => `<button type="button" data-aktion="setze" data-feld="${feld}" data-wert="${w}" aria-pressed="${String(w) === String(aktiv)}">${t}</button>`).join("")}</div>`;
+}
+
+function ansichtCheckin() {
+  const c = entwurf;
+  const stufen = (n: number) => Array.from({ length: n }, (_, i) => [i + 1, String(i + 1)] as [number, string]);
+  return `${kopf(c.datum)}
+  <section class="karte checkin">
+    <div class="frage">Schmerzen?</div>${segment("schmerz", [["nein", "Nein"], ["ja", "Ja"]], c.schmerz ? "ja" : "nein")}
+    ${c.schmerz ? `<div class="frage">Wo?</div>${segment("schmerzOrt", ORTE, c.schmerzOrt)}
+      <div class="frage">Wie stark? <b id="st-wert">${c.schmerzStaerke ?? 3}</b> von 10</div>
+      <input type="range" min="0" max="10" value="${c.schmerzStaerke ?? 3}" data-feld="schmerzStaerke">` : ""}
+    <div class="frage">Krank?</div>${segment("krankheit", [["keins", "Nein"], ["leicht", "Leicht"], ["deutlich", "Deutlich"]], c.krankheit)}
+    ${c.krankheit !== "keins" ? `<label class="haken"><input type="checkbox" data-feld="fieber" ${c.fieber ? "checked" : ""}> Fieber</label>` : ""}
+    <label class="haken"><input type="checkbox" data-feld="warnzeichen" ${c.warnzeichen ? "checked" : ""}> Brustschmerz oder Herzrasen in Ruhe</label>
+    <div class="frage">Beine <span class="leise">1 schwer · 5 frisch</span></div>${segment("beine", stufen(5), c.beine)}
+    <div class="frage">Motivation <span class="leise">1 keine · 5 hoch</span></div>${segment("motivation", stufen(5), c.motivation)}
+    <div class="frage">Körpergefühl <b id="gf-wert">${c.gefuehl ?? 50}</b></div>
+    <input type="range" min="0" max="100" value="${c.gefuehl ?? 50}" data-feld="gefuehl" aria-label="Körpergefühl 0 schlecht bis 100 super">
+    <div class="skala"><span>schlecht</span><span>super</span></div>
+    <div class="frage">Zeit heute <span class="leise">optional</span></div>
+    ${segment("zeitbudgetMin", [["", "offen"], [30, "30"], [45, "45"], [60, "60"], [90, "90"], [120, "120"]], c.zeitbudgetMin ?? "")}
+  </section>
+  <button class="primaer gross" data-aktion="empfehlung">Empfehlung anzeigen</button>
+  <button class="leise-knopf" data-aktion="zurueck">Abbrechen</button>`;
+}
+
+function ansichtWoche() {
+  const h = heute();
+  const montag = plusTage(wochenStart(h), 7 * wocheVersatz);
+  const w = wocheZu(montag);
+  const tage = daten.plan.filter((e) => e.datum >= montag && e.datum <= plusTage(montag, 6));
+  const ist = daten.aktivitaeten.filter((a) => a.datum >= montag && a.datum <= plusTage(montag, 6));
+  const istStd = ist.reduce((s, a) => s + a.dauerMin, 0) / 60;
+  let html = `<header class="kopf zeile"><button class="pfeil" data-aktion="woche" data-wert="-1" aria-label="Vorige Woche">‹</button>
+    <div><div class="datum">${w ? `Woche ${w.nr} · ${esc(w.phase)}` : "Außerhalb des Plans"}</div><div class="unter">${datumKurz(montag)} bis ${datumKurz(plusTage(montag, 6))}</div></div>
+    <button class="pfeil" data-aktion="woche" data-wert="1" aria-label="Nächste Woche">›</button></header>`;
+  if (meldung) html += `<div class="meldung">${esc(meldung)}</div>`;
+  if (w) {
+    html += `<section class="kacheln">
+      <div class="kachel"><div class="wert">${zahl(istStd)} / ${zahl(w.stunden)}</div><div class="was">Stunden ist / Plan</div></div>
+      <div class="kachel"><div class="wert">${w.laufKm}</div><div class="was">Lauf-km</div></div>
+      <div class="kachel"><div class="wert">${w.hmAuf}</div><div class="was">Hm bergauf</div></div>
+      <div class="kachel"><div class="wert">${w.stepperHm}</div><div class="was">Stepper-Hm</div></div>
+    </section>`;
+  }
+  html += `<section class="karte tage">`;
+  if (!tage.length) html += `<p class="leise">Für diese Woche gibt es keinen Plan.</p>`;
+  for (const e of tage) {
+    const weg = e.status === "gestrichen" || e.status === "verschoben";
+    const offen = e.datum < h && (e.status === "geplant") && e.sport !== "ruhe";
+    html += `<div class="tag ${e.datum === h ? "heute" : ""} ${weg ? "weg" : ""}">
+      <div class="wt">${datumKurz(e.datum).split(",")[0]}<small>${e.datum.slice(8)}.${e.datum.slice(5, 7)}.</small></div>
+      <div class="inhalt"><div class="titel">${esc(e.titel)}${e.istSchluessel ? ' <span class="badge schluessel">Schlüssel</span>' : ""}</div>
+        <div class="meta">${[dauerText(e.dauerMin), zoneText(e), e.status !== "geplant" ? STATUS[e.status] : ""].filter(Boolean).join(" · ")}</div>
+        ${offen ? `<div class="knoepfe klein"><button data-aktion="tag-erledigt" data-id="${esc(e.id)}">Erledigt</button><button data-aktion="tag-ausgelassen" data-id="${esc(e.id)}">Ausgelassen</button></div>` : ""}
+      </div></div>`;
+  }
+  html += `</section>`;
+  return html;
+}
+
+function ansichtFortschritt() {
+  const h = heute();
+  const k = daten.konfig;
+  const g = acwr(daten.aktivitaeten, h, (a) => last(a, k).wert).verhaeltnis;
+  const l = acwr(daten.aktivitaeten, h, laufMech).verhaeltnis;
+  const tw = daten.tageswerte.find((t) => t.datum === h);
+  const b = baseline(daten.tageswerte, h, "hrv");
+  const w = wocheZu(h);
+  let html = `<header class="kopf"><div class="datum">Fortschritt</div><div class="unter">noch ${Math.max(0, tageZwischen(h, RENNTAG))} Tage bis zum Rennen</div></header>
+  <section class="kacheln">
+    <div class="kachel"><div class="wert">${w ? w.nr : "–"}<small> / 20</small></div><div class="was">Trainingswoche</div></div>
+    <div class="kachel"><div class="wert">${g == null ? "–" : zahl(g, 2)}</div><div class="was">Belastung 7 T. zu 4 Wo.<br>(Grenze ${zahl(k.acwrGrenze)})</div></div>
+    <div class="kachel"><div class="wert">${l == null ? "–" : zahl(l, 2)}</div><div class="was">Laufbelastung 7 T. zu 4 Wo.</div></div>
+    <div class="kachel"><div class="wert">${tw?.hrv ?? "–"}<small> ms</small></div><div class="was">HRV heute${b ? ` (Schnitt ${zahl(b.mittel, 0)})` : ""}</div></div>
+  </section>`;
+
+  // Wochenstunden: Plan (Umriss) gegen Ist (gefüllt)
+  const wochen = MAKROPLAN.map((p) => ({ nr: p.nr, plan: p.stunden, ist: daten.aktivitaeten.filter((a) => wochenStart(a.datum) === p.start).reduce((s, a) => s + a.dauerMin, 0) / 60, start: p.start }));
+  const maxH = 11, B = 340, H = 150, links = 22, unten = 18, oben = 6;
+  const sx = (B - links) / wochen.length, sy = (v: number) => H - unten - (v / maxH) * (H - unten - oben);
+  let svg = `<svg viewBox="0 0 ${B} ${H}" class="chart" role="img" aria-label="Stunden pro Woche, Plan und Ist">`;
+  for (const v of [0, 5, 10]) svg += `<line x1="${links}" x2="${B}" y1="${sy(v)}" y2="${sy(v)}" class="gitter"/><text x="${links - 4}" y="${sy(v) + 3}" class="achse" text-anchor="end">${v}</text>`;
+  wochen.forEach((x, i) => {
+    const x0 = links + i * sx + 1.5, bw = sx - 3;
+    const aktuell = x.start === wochenStart(h);
+    svg += `<g data-aktion="balken" data-info="Woche ${x.nr}: Plan ${zahl(x.plan)} h, Ist ${zahl(x.ist)} h" class="balken">
+      <rect x="${links + i * sx}" y="0" width="${sx}" height="${H}" fill="transparent"/>
+      <rect x="${x0}" y="${sy(x.plan)}" width="${bw}" height="${sy(0) - sy(x.plan)}" class="plan" rx="2"/>
+      ${x.ist > 0 ? `<rect x="${x0 + 2}" y="${sy(Math.min(x.ist, maxH))}" width="${bw - 4}" height="${sy(0) - sy(Math.min(x.ist, maxH))}" class="ist" rx="2"/>` : ""}
+      ${x.nr % 4 === 1 || aktuell ? `<text x="${x0 + bw / 2}" y="${H - 5}" class="achse ${aktuell ? "jetzt" : ""}" text-anchor="middle">${x.nr}</text>` : ""}</g>`;
+  });
+  svg += `</svg>`;
+  html += `<section class="karte"><div class="label">Stunden pro Woche</div>
+    <div class="legende"><span><i class="l-plan"></i>Plan</span><span><i class="l-ist"></i>Ist</span></div>
+    ${svg}<div class="balken-info" aria-live="polite">${esc(balkenInfo || "Tippe auf eine Woche für die Werte.")}</div>
+    <details><summary>Als Tabelle</summary><table><tr><th>Woche</th><th>Plan h</th><th>Ist h</th></tr>
+    ${wochen.map((x) => `<tr><td>${x.nr}</td><td>${zahl(x.plan)}</td><td>${zahl(x.ist)}</td></tr>`).join("")}</table></details></section>`;
+
+  // HRV der letzten 28 Tage
+  const von = plusTage(h, -27);
+  const punkte = daten.tageswerte.filter((t) => t.datum >= von && t.datum <= h && t.hrv != null).sort((a, b) => a.datum.localeCompare(b.datum));
+  html += `<section class="karte"><div class="label">HRV, letzte 4 Wochen</div>`;
+  if (punkte.length < 2) {
+    html += `<p class="leise">Noch keine HRV-Werte. Sie kommen mit dem Garmin-Abruf (Meilenstein 6).</p>`;
+  } else {
+    const werte = punkte.map((p) => p.hrv!);
+    const lo = Math.min(...werte) - 5, hi = Math.max(...werte) + 5;
+    const px = (d: string) => links + (tageZwischen(von, d) / 27) * (B - links - 4);
+    const py = (v: number) => H - unten - ((v - lo) / (hi - lo)) * (H - unten - oben);
+    let s = `<svg viewBox="0 0 ${B} ${H}" class="chart" role="img" aria-label="HRV-Verlauf">`;
+    for (const v of [Math.ceil(lo / 10) * 10, Math.floor(hi / 10) * 10]) s += `<line x1="${links}" x2="${B}" y1="${py(v)}" y2="${py(v)}" class="gitter"/><text x="${links - 4}" y="${py(v) + 3}" class="achse" text-anchor="end">${v}</text>`;
+    if (b) s += `<line x1="${links}" x2="${B}" y1="${py(b.mittel)}" y2="${py(b.mittel)}" class="schnitt"/>`;
+    s += `<polyline points="${punkte.map((p) => `${px(p.datum)},${py(p.hrv!)}`).join(" ")}" class="linie"/>`;
+    const letzter = punkte[punkte.length - 1]!;
+    s += `<circle cx="${px(letzter.datum)}" cy="${py(letzter.hrv!)}" r="4" class="punkt"/></svg>`;
+    html += `${s}<div class="leise">Gestrichelt: Schnitt der 28 Tage davor${b ? ` (${zahl(b.mittel, 0)} ms)` : ""}. Letzter Wert ${letzter.hrv} ms am ${datumKurz(letzter.datum)}.</div>`;
+  }
+  html += `</section>`;
+  return html;
+}
+
+const KONFIG_TEXT: [keyof RegelKonfig, string][] = [
+  ["schmerzKeinLaufenAb", "Schmerz ab dieser Stärke: kein Laufen"],
+  ["schmerzRuheAb", "Schmerz ab dieser Stärke: Ruhetag"],
+  ["schmerzTageBisAbklaerung", "Gleicher Schmerzort so viele Tage: Arzt"],
+  ["leichtKrankMaxMin", "Leicht krank: höchstens Minuten"],
+  ["hrvSdFaktor", "HRV auffällig unter Schnitt minus x Standardabw."],
+  ["ruhepulsPlus", "Ruhepuls auffällig über Schnitt plus"],
+  ["einSignalUmfangFaktor", "Ein Warnsignal: Umfang mal"],
+  ["acwrGrenze", "Belastungsverhältnis Grenze"],
+  ["acwrUmfangFaktor", "Belastung zu hoch: Umfang mal"],
+  ["schlafMinH", "Schlaf unter Stunden ..."],
+  ["schlafNaechte", "... so viele Nächte: keine Schlüsseleinheit"],
+  ["beineSchwerBis", "Beine bis zu diesem Wert: kein Laufen"],
+  ["gefuehlNiedrigBis", "Körpergefühl bis zu diesem Wert: locker"],
+  ["baselineMinTage", "Nötige Tage Vergleichswerte"],
+  ["regenerationMaxMin", "Regeneration: höchstens Minuten"],
+  ["schluesselErsatzMaxMin", "Ersatz für Schlüsseleinheit: höchstens Minuten"],
+];
+
+function ansichtMehr() {
+  const k = daten.konfig;
+  const anzahl = `${daten.checkins.length} Check-ins, ${daten.aktivitaeten.length} Einheiten, ${daten.tageswerte.length} Tage Garmin-Werte`;
+  return `<header class="kopf"><div class="datum">Einstellungen</div><div class="unter">Version ${VERSION}</div></header>
+  ${meldung ? `<div class="meldung">${esc(meldung)}</div>` : ""}
+  <section class="karte">
+    <div class="label">Deine Daten</div>
+    <p>Alles liegt nur auf diesem iPhone. Gespeichert: ${anzahl}.</p>
+    <p class="leise" id="speicher">Dauerhafter Speicher: wird geprüft …</p>
+    <div class="knoepfe"><button class="primaer" data-aktion="export">Daten exportieren</button>
+    <label class="knopf">Export einlesen<input type="file" accept="application/json,.json" id="import" hidden></label></div>
+    <p class="leise">Tipp: Exportiere einmal pro Woche und lege die Datei in „Dateien“ ab. Safari kann Daten löschen, wenn du die Seite lange nicht öffnest.</p>
+  </section>
+  <section class="karte">
+    <div class="label">Regel-Schwellen</div>
+    <p class="leise">Diese Werte steuern die Empfehlung. Erklärung siehe <a href="https://github.com/kmaxx99/ultra-coach/blob/main/docs/regeln.md">Regeln</a>.</p>
+    <form id="konfig">
+      ${KONFIG_TEXT.map(([key, text]) => `<label class="feld zeile"><span>${text}</span><input type="text" inputmode="decimal" name="${key}" value="${String(k[key]).replace(".", ",")}"></label>`).join("")}
+      <label class="feld"><span>Bekannte Schwachstellen</span>${segment("schwachstelle", ORTE.filter(([o]) => o !== "andere"), "")}</label>
+      <div class="knoepfe"><button class="primaer" type="submit">Speichern</button><button type="button" data-aktion="standard">Standardwerte</button></div>
+    </form>
+  </section>
+  <section class="karte">
+    <div class="label">Alles löschen</div>
+    <p class="leise">Löscht alle Check-ins, Einheiten, Garmin-Werte und Einstellungen auf diesem iPhone. Exportiere vorher, wenn du sie behalten willst.</p>
+    ${loeschenBestaetigen
+      ? `<div class="knoepfe"><button class="gefahr" data-aktion="loeschen-ja">Ja, endgültig löschen</button><button data-aktion="loeschen-nein">Abbrechen</button></div>`
+      : `<button class="gefahr" data-aktion="loeschen">Alle Daten löschen</button>`}
+  </section>`;
+}
+
+// ---------- Rendern ----------
+function render() {
+  const f: Record<Ansicht, () => string> = { heute: ansichtHeute, checkin: ansichtCheckin, woche: ansichtWoche, fortschritt: ansichtFortschritt, mehr: ansichtMehr };
+  app.innerHTML = f[ansicht]();
+  nav.querySelectorAll("button").forEach((b) => b.setAttribute("aria-current", String(b.dataset.ziel === ansicht || (ansicht === "checkin" && b.dataset.ziel === "heute"))));
+  if (ansicht === "mehr") nachRenderMehr();
+}
+
+function nachRenderMehr() {
+  const sp = document.getElementById("speicher")!;
+  if (navigator.storage?.persisted) {
+    navigator.storage.persisted().then((p) => { sp.innerHTML = p ? "Dauerhafter Speicher: ja" : 'Dauerhafter Speicher: nein. <button class="leise-knopf inline" data-aktion="persist">Anfordern</button>'; });
+  } else sp.textContent = "Dauerhafter Speicher: unbekannt";
+  // Schwachstellen-Knöpfe markieren
+  app.querySelectorAll<HTMLButtonElement>('[data-feld="schwachstelle"]').forEach((b) => b.setAttribute("aria-pressed", String(daten.konfig.schwachstellen.includes(b.dataset.wert!))));
+  document.getElementById("konfig")!.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target as HTMLFormElement);
+    const neu: RegelKonfig = { ...daten.konfig };
+    for (const [key] of KONFIG_TEXT) {
+      const v = Number(String(fd.get(key)).replace(",", "."));
+      if (Number.isFinite(v)) (neu as unknown as Record<string, number>)[key] = v;
+    }
+    neu.schwachstellen = [...app.querySelectorAll<HTMLButtonElement>('[data-feld="schwachstelle"][aria-pressed="true"]')].map((b) => b.dataset.wert!);
+    await speichere("einstellung", { key: "konfig", wert: neu });
+    await neuLaden("Schwellen gespeichert. Sie gelten ab dem nächsten Check-in.");
+  });
+  document.getElementById("import")!.addEventListener("change", async (ev) => {
+    const datei = (ev.target as HTMLInputElement).files?.[0];
+    if (!datei) return;
+    try {
+      await importiere(JSON.parse(await datei.text()));
+      await neuLaden("Export eingelesen.");
+    } catch (e) {
+      await neuLaden(`Einlesen fehlgeschlagen: ${(e as Error).message}`);
+    }
+  });
+}
+
+async function neuLaden(text = "") {
+  daten = await ladeDaten();
+  meldung = text;
+  render();
+}
+
+function wechsle(a: Ansicht) {
+  ansicht = a;
+  meldung = "";
+  rueckmeldung = null;
+  loeschenBestaetigen = false;
+  balkenInfo = "";
+  if (a === "woche") wocheVersatz = 0;
+  render();
+  window.scrollTo(0, 0);
+}
+
+// ---------- Ereignisse ----------
+nav.addEventListener("click", (ev) => {
+  const b = (ev.target as HTMLElement).closest("button");
+  if (b?.dataset.ziel) wechsle(b.dataset.ziel as Ansicht);
+});
+
+app.addEventListener("input", (ev) => {
+  const el = ev.target as HTMLInputElement;
+  if (ansicht === "checkin" && el.dataset.feld) {
+    const f = el.dataset.feld;
+    if (f === "schmerzStaerke") { entwurf.schmerzStaerke = Number(el.value); document.getElementById("st-wert")!.textContent = el.value; }
+    if (f === "gefuehl") { entwurf.gefuehl = Number(el.value); document.getElementById("gf-wert")!.textContent = el.value; }
+    if (f === "fieber") entwurf.fieber = el.checked;
+    if (f === "warnzeichen") entwurf.warnzeichen = el.checked;
+  }
+  if (el.id === "rm-rpe" && rueckmeldung) { rueckmeldung.rpe = Number(el.value); document.getElementById("rm-rpe-wert")!.textContent = el.value; }
+  if (el.id === "rm-dauer" && rueckmeldung) rueckmeldung.dauer = Number(el.value);
+});
+
+app.addEventListener("click", async (ev) => {
+  const el = (ev.target as Element).closest<HTMLElement | SVGElement>("[data-aktion]");
+  if (!el) return;
+  const a = el.dataset.aktion!;
+  const h = heute();
+
+  if (a === "checkin") { entwurf = neuerEntwurf(h); wechsle("checkin"); return; }
+  if (a === "zurueck") { wechsle("heute"); return; }
+  if (a === "setze") {
+    const feld = el.dataset.feld!, wert = el.dataset.wert!;
+    if (feld === "schwachstelle") { el.setAttribute("aria-pressed", String(el.getAttribute("aria-pressed") !== "true")); return; }
+    if (feld === "schmerz") { entwurf.schmerz = wert === "ja"; if (entwurf.schmerz) entwurf.schmerzStaerke ??= 3; else { delete entwurf.schmerzOrt; delete entwurf.schmerzStaerke; } }
+    if (feld === "schmerzOrt") entwurf.schmerzOrt = wert;
+    if (feld === "krankheit") { entwurf.krankheit = wert as Krankheit; if (wert === "keins") entwurf.fieber = false; }
+    if (feld === "beine") entwurf.beine = Number(wert);
+    if (feld === "motivation") entwurf.motivation = Number(wert);
+    if (feld === "zeitbudgetMin") { if (wert) entwurf.zeitbudgetMin = Number(wert); else delete entwurf.zeitbudgetMin; }
+    const y = window.scrollY; render(); window.scrollTo(0, y);
+    return;
+  }
+  if (a === "empfehlung") {
+    if (entwurf.schmerz && !entwurf.schmerzOrt) { alertInline("Bitte wähle, wo es schmerzt."); return; }
+    await berechneEmpfehlung(daten, entwurf);
+    daten = await ladeDaten();
+    wechsle("heute");
+    return;
+  }
+  if (a === "rm") {
+    const emp = daten.empfehlungen.find((e) => e.datum === h);
+    rueckmeldung = { status: el.dataset.status as Status, dauer: emp?.einheit.dauerMin ?? 60, rpe: 4 };
+    render(); return;
+  }
+  if (a === "rm-abbrechen") { rueckmeldung = null; render(); return; }
+  if (a === "rm-speichern" && rueckmeldung) {
+    const emp = daten.empfehlungen.find((e) => e.datum === h)!;
+    const g = geplantAm(daten, h)!;
+    const akt: Aktivitaet = { id: `m-${h}`, quelle: "manuell", datum: h, sport: emp.einheit.sport, dauerMin: rueckmeldung.dauer, rpe: rueckmeldung.rpe,
+      distanzKm: emp.einheit.distanzKm, hmAuf: emp.einheit.hmAuf, hmAb: emp.einheit.hmAuf };
+    await speichereAktivitaet(akt);
+    const msg = await setzeStatus(g, rueckmeldung.status, h);
+    rueckmeldung = null;
+    await neuLaden(msg.join(" "));
+    return;
+  }
+  if (a === "ausgelassen") {
+    const g = geplantAm(daten, h)!;
+    const msg = await setzeStatus(g, "ausgelassen", h);
+    await neuLaden(msg.join(" "));
+    return;
+  }
+  if (a === "status-zurueck") {
+    const g = geplantAm(daten, h)!;
+    await setzeStatus(g, "geplant", h);
+    await neuLaden();
+    return;
+  }
+  if (a === "woche") { wocheVersatz += Number(el.dataset.wert); meldung = ""; render(); return; }
+  if (a === "tag-erledigt" || a === "tag-ausgelassen") {
+    const e = daten.plan.find((x) => x.id === el.dataset.id)!;
+    if (a === "tag-erledigt") await speichereAktivitaet({ id: `m-${e.datum}`, quelle: "manuell", datum: e.datum, sport: e.sport, dauerMin: e.dauerMin, distanzKm: e.distanzKm, hmAuf: e.hmAuf, hmAb: e.hmAuf });
+    const msg = await setzeStatus(e, a === "tag-erledigt" ? "erledigt" : "ausgelassen", h);
+    await neuLaden(msg.join(" "));
+    return;
+  }
+  if (a === "balken") { balkenInfo = el.dataset.info ?? ""; const y = window.scrollY; render(); window.scrollTo(0, y); return; }
+  if (a === "export") { await exportDatei(); return; }
+  if (a === "persist") { await navigator.storage?.persist?.(); render(); return; }
+  if (a === "standard") { await speichere("einstellung", { key: "konfig", wert: STANDARD_KONFIG }); await neuLaden("Standardwerte wiederhergestellt."); return; }
+  if (a === "loeschen") { loeschenBestaetigen = true; render(); return; }
+  if (a === "loeschen-nein") { loeschenBestaetigen = false; render(); return; }
+  if (a === "loeschen-ja") {
+    await loescheAlles();
+    loeschenBestaetigen = false;
+    await neuLaden("Alle Daten auf diesem iPhone sind gelöscht.");
+    return;
+  }
+});
+
+function alertInline(text: string) {
+  meldung = text;
+  const box = document.createElement("div");
+  box.className = "meldung";
+  box.textContent = text;
+  app.querySelector(".checkin")?.prepend(box);
+}
+
+async function exportDatei() {
+  const json = JSON.stringify(await exportiere(), null, 1);
+  const name = `ultra-coach-export-${heute()}.json`;
+  const datei = new File([json], name, { type: "application/json" });
+  if (navigator.canShare?.({ files: [datei] })) {
+    try { await navigator.share({ files: [datei], title: name }); return; } catch { /* abgebrochen: Download versuchen */ }
+  }
+  const url = URL.createObjectURL(datei);
+  const link = document.createElement("a");
+  link.href = url; link.download = name; document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+// ---------- Start ----------
+neuLaden().catch((e) => { app.innerHTML = `<div class="arzt">Speicher konnte nicht geöffnet werden: ${esc((e as Error).message)}</div>`; });

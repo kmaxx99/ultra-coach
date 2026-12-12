@@ -28,6 +28,8 @@ export interface Tageswerte {
 }
 
 export interface Aktivitaet {
+  id?: string;
+  quelle?: "garmin" | "manuell";
   datum: string;
   sport: Sport;
   dauerMin: number;
