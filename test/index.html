@@ -17,7 +17,7 @@
 <h1>Übergabetest</h1>
 <div id="out" class="box">Prüfe …</div>
 <div id="store" class="box"></div>
-<small>Testseite Version 4. Diese Seite zeigt keine Gesundheitswerte an, nur Größen und Feldnamen. Gespeichert wird nur auf diesem iPhone.</small>
+<small>Testseite Version 5. Diese Seite zeigt keine Gesundheitswerte an, nur Größen und Feldnamen. Gespeichert wird nur auf diesem iPhone.</small>
 <script>
 "use strict";
 const out = document.getElementById("out");
@@ -50,6 +50,26 @@ function cleanB64(s) {
   return { s, fremd };
 }
 let diagnose = "";
+// Kurzbefehle wandelt JSON-Listen beim Umwandeln in Text in einzelne Objekte
+// pro Zeile um. Diese Funktion liest beides: echtes JSON oder mehrere JSON-Werte hintereinander.
+function parseLoose(text) {
+  try { return JSON.parse(text); } catch (e) { /* weiter unten */ }
+  const werte = []; let tiefe = 0, start = -1, inStr = false, esc = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inStr) { if (esc) esc = false; else if (c === "\\") esc = true; else if (c === '"') inStr = false; continue; }
+    if (c === '"') { inStr = true; continue; }
+    if (c === "{" || c === "[") { if (tiefe === 0) start = i; tiefe++; }
+    else if (c === "}" || c === "]") { tiefe--; if (tiefe === 0 && start >= 0) { werte.push(JSON.parse(text.slice(start, i + 1))); start = -1; } }
+  }
+  if (!werte.length) {
+    const form = text.slice(0, 40).replace(/[A-Za-z0-9]/g, "a");
+    throw new SyntaxError("Kein JSON erkannt. Form des Anfangs: " + form);
+  }
+  diagnose += (diagnose ? " · " : "") + werte.length + " einzelne Objekte zusammengefügt";
+  return werte.length === 1 ? werte[0] : werte;
+}
+
 function decodeB64(b64) {
   const { s, fremd } = cleanB64(b64);
   if (fremd.length) diagnose = "Entfernte Zeichen: " + fremd.map(c => "U+" + c.charCodeAt(0).toString(16).toUpperCase()).join(" ");
@@ -72,7 +92,7 @@ async function main() {
       } else {
         text = decodeB64(raw);
       }
-      const data = JSON.parse(text);
+      const data = parseLoose(text);
       const keys = Array.isArray(data) ? Object.keys(data[0] || {}) : Object.keys(data);
       await tx(db, "readwrite", s => s.put({ zeit: new Date().toISOString(), zeichen: text.length,
                                            eintraege: Array.isArray(data) ? data.length : 1 }));
