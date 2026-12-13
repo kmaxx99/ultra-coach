@@ -8,8 +8,8 @@ import { exportiere, hole, importiere, loescheAlles, speichere } from "./db";
 import { berechneEmpfehlung, geplantAm, heute, ladeDaten, setzeStatus, speichereAktivitaet, uebernehmeGarmin, type Daten } from "./state";
 import { beschreibeForm, leseHash, werteGarminAus } from "./garmin";
 
-const VERSION = "M6 · 4";
-type Ansicht = "heute" | "checkin" | "woche" | "fortschritt" | "mehr";
+const VERSION = "M6 · 5";
+type Ansicht = "heute" | "checkin" | "woche" | "fortschritt" | "profil" | "mehr";
 
 let daten: Daten;
 let ansicht: Ansicht = "heute";
@@ -368,9 +368,148 @@ function ansichtMehr() {
   </section>`;
 }
 
+
+// ---------- Profil ----------
+/** Halbkreis-Tacho: Wert auf einer Skala, grüner Bogen = Zielbereich. */
+function tacho(titel: string, wert: number | null, min: number, max: number, ziel: [number, number], format: (v: number) => string, unter: string) {
+  const W = 150, H = 92, cx = 75, cy = 78, r = 60;
+  const winkel = (v: number) => Math.PI * (1 - (Math.min(max, Math.max(min, v)) - min) / (max - min));
+  const punkt = (v: number, rr = r) => [cx + rr * Math.cos(winkel(v)), cy - rr * Math.sin(winkel(v))] as const;
+  const bogen = (a: number, b: number) => {
+    const [x1, y1] = punkt(a), [x2, y2] = punkt(b);
+    return `M${x1.toFixed(1)},${y1.toFixed(1)} A${r},${r} 0 0 1 ${x2.toFixed(1)},${y2.toFixed(1)}`;
+  };
+  const imZiel = wert != null && wert >= ziel[0] && wert <= ziel[1];
+  let svg = `<svg viewBox="0 0 ${W} ${H}" class="tacho" role="img" aria-label="${esc(titel)}: ${wert == null ? "keine Daten" : format(wert)}, Zielbereich ${format(ziel[0])} bis ${format(ziel[1])}">
+    <path d="${bogen(min, max)}" class="spur"/><path d="${bogen(ziel[0], ziel[1])}" class="zielbogen"/>`;
+  if (wert != null) {
+    const [nx, ny] = punkt(wert, r - 8);
+    svg += `<line x1="${cx}" y1="${cy}" x2="${nx.toFixed(1)}" y2="${ny.toFixed(1)}" class="nadel"/><circle cx="${cx}" cy="${cy}" r="4" class="nabe"/>`;
+  }
+  svg += `</svg>`;
+  return `<div class="kachel tacho-kachel"><div class="was">${esc(titel)}</div>${svg}
+    <div class="wert">${wert == null ? "–" : format(wert)}</div>
+    <div class="was">${wert == null ? "keine Pulsdaten" : imZiel ? "✓ im Zielbereich" : wert < ziel[0] ? "▼ unter Zielbereich" : "▲ über Zielbereich"}</div>
+    <div class="was klein">Ziel ${format(ziel[0])}–${format(ziel[1])}${unter ? ` · ${esc(unter)}` : ""}</div></div>`;
+}
+
+function mittel(werte: (number | undefined)[]) {
+  const v = werte.filter((x): x is number => x != null);
+  return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null;
+}
+
+function ansichtProfil() {
+  const h = heute();
+  const von28 = plusTage(h, -28);
+  const akts28 = daten.aktivitaeten.filter((a) => a.datum >= von28 && a.datum < h);
+  const zonen = [0, 0, 0, 0, 0];
+  for (const a of akts28) a.zonenSekunden?.forEach((s, i) => (zonen[i]! += s));
+  const summe = zonen.reduce((s, x) => s + x, 0);
+  const anteil = (...i: number[]) => (summe ? i.reduce((s, x) => s + zonen[x]!, 0) / summe : null);
+  const pct = (v: number) => `${Math.round(v * 100)} %`;
+  const g = acwr(daten.aktivitaeten, h, (a) => last(a, daten.konfig).wert).verhaeltnis;
+  const stdPuls = summe / 3600;
+
+  let html = `<header class="kopf"><div class="datum">Profil</div><div class="unter">Trainingsfokus der letzten 4 Wochen · ${zahl(stdPuls)} h mit Pulsdaten</div></header>
+  <section class="kacheln">
+    ${tacho("Grundlage (Zone 1–2)", anteil(0, 1), 0, 1, [0.8, 0.95], pct, "")}
+    ${tacho("Intensiv (Zone 3–4)", anteil(2, 3), 0, 0.4, [0.05, 0.15], pct, "")}
+    ${tacho("Anaerob (Zone 5)", anteil(4), 0, 0.2, [0, 0.03], pct, "")}
+    ${tacho("Belastung 7 T. zu 4 Wo.", g, 0, 2, [0.8, daten.konfig.acwrGrenze], (v) => zahl(v, 2), "")}
+  </section>
+  <p class="leise klein">Zielbereiche aus deinem Plan: Intensität 5–10 % der Zeit, Rest locker. Die Anteile sind die Zeit in deinen Garmin-Pulszonen.</p>`;
+
+  // Trainingseffekte nach Garmin
+  const labels = new Map<string, number>();
+  for (const a of akts28) { const t = trainingsziel(a).text; labels.set(t, (labels.get(t) ?? 0) + 1); }
+  if (labels.size) {
+    const maxN = Math.max(...labels.values());
+    html += `<section class="karte"><div class="label">Einheiten nach Trainingsziel (4 Wochen)</div>
+      ${[...labels.entries()].sort((a, b) => b[1] - a[1]).map(([t, n]) => `<div class="balkenzeile"><span class="name">${esc(t)}</span><span class="spur"><i style="width:${(n / maxN) * 100}%"></i></span><span class="zahl">${n}</span></div>`).join("")}
+    </section>`;
+  }
+
+  // Pulszonen
+  const verlauf = daten.hfZonenVerlauf;
+  const sportarten = [...new Set(verlauf.map((z) => z.sport))];
+  html += `<section class="karte"><div class="label">Deine Pulszonen</div>`;
+  if (!verlauf.length) {
+    html += `<p class="leise">Noch keine Pulszonen. Sie kommen mit dem zusätzlichen Abruf im Kurzbefehl (Pulszonen).</p>`;
+  } else {
+    for (const sp of sportarten) {
+      const staende = verlauf.filter((z) => z.sport === sp);
+      const z = staende[staende.length - 1]!, erster = staende[0]!;
+      const bis = (i: number) => (i < 4 ? z.untergrenzen[i + 1]! - 1 : z.max ?? 0);
+      const diff = (i: number) => {
+        if (staende.length < 2) return "";
+        const d = z.untergrenzen[i]! - erster.untergrenzen[i]!;
+        return d ? ` <span class="leise">(${d > 0 ? "+" : ""}${d} seit ${datumKurz(erster.datum)})</span>` : "";
+      };
+      html += `<div class="unterlabel">${esc(sp === "DEFAULT" ? "Allgemein" : sp.charAt(0) + sp.slice(1).toLowerCase())}${z.methode ? ` · ${esc(z.methode.replace(/_/g, " ").toLowerCase())}` : ""} · Stand ${datumKurz(z.datum)}</div>
+      <table><tr><th>Zone</th><th>Puls</th></tr>
+      ${z.untergrenzen.map((u, i) => `<tr><td>Zone ${i + 1}</td><td>${u}–${bis(i)}${diff(i)}</td></tr>`).join("")}
+      </table>
+      <div class="leise klein">Max ${z.max ?? "–"} · Ruhe ${z.ruhe ?? "–"} · Schwelle ${z.schwelle ?? "–"}</div>`;
+    }
+  }
+  html += `</section>`;
+
+  // Kennzahlen
+  const tw = daten.tageswerte;
+  const zeitraum = (von: string, bis: string) => tw.filter((t) => t.datum >= von && t.datum <= bis);
+  const letzte7 = zeitraum(plusTage(h, -6), h), davor = zeitraum(plusTage(h, -34), plusTage(h, -7));
+  const zeile = (name: string, jetzt: number | null, vorher: number | null, einheit: string, st = 0, besserHoch = true) => {
+    if (jetzt == null) return `<tr><td>${name}</td><td>–</td><td></td></tr>`;
+    let trend = "";
+    if (vorher != null) {
+      const d = jetzt - vorher;
+      const pfeil = Math.abs(d) < Math.pow(10, -st) / 2 ? "→" : d > 0 ? "↑" : "↓";
+      trend = pfeil === "→" ? "→ gleich" : `${pfeil} ${d > 0 ? "+" : ""}${zahl(d, st)} ${esc(einheit)}${(d > 0) === besserHoch ? " gut" : ""}`;
+    }
+    return `<tr><td>${name}</td><td>${zahl(jetzt, st)} ${esc(einheit)}</td><td class="leise">${trend}</td></tr>`;
+  };
+  const vo2Liste = tw.filter((t) => t.vo2max != null).sort((a, b) => a.datum.localeCompare(b.datum));
+  const vo2Jetzt = vo2Liste.length ? vo2Liste[vo2Liste.length - 1]!.vo2max! : null;
+  const vo2Alt = vo2Liste.find((t) => t.datum >= plusTage(h, -35))?.vo2max ?? null;
+  html += `<section class="karte"><div class="label">Körperwerte</div>
+    <table><tr><th></th><th>letzte 7 Tage</th><th>gegen 4 Wochen davor</th></tr>
+    ${zeile("Ruhepuls", mittel(letzte7.map((t) => t.ruhepuls)), mittel(davor.map((t) => t.ruhepuls)), "", 1, false)}
+    ${zeile("HRV", mittel(letzte7.map((t) => t.hrv)), mittel(davor.map((t) => t.hrv)), "ms", 0, true)}
+    ${zeile("Schlaf", (mittel(letzte7.map((t) => t.schlafS)) ?? NaN) / 3600 || null, (mittel(davor.map((t) => t.schlafS)) ?? NaN) / 3600 || null, "h", 1, true)}
+    ${zeile("VO2max", vo2Jetzt, vo2Jetzt != null && vo2Alt != null && vo2Alt !== vo2Jetzt ? vo2Alt : vo2Jetzt, "", 1, true)}
+    </table>
+    <p class="leise klein">„gut“ heißt: Der Wert hat sich in die günstige Richtung bewegt. Ruhepuls niedriger, HRV, Schlaf und VO2max höher.</p></section>`;
+
+  // Umfang je Woche
+  const wochen = [3, 2, 1, 0].map((n) => {
+    const start = plusTage(wochenStart(h), -7 * n);
+    const a = daten.aktivitaeten.filter((x) => x.datum >= start && x.datum <= plusTage(start, 6));
+    const lauf = a.filter((x) => ["lauf", "trail", "laufband_steigung"].includes(x.sport));
+    return { start, std: a.reduce((s, x) => s + x.dauerMin, 0) / 60, km: lauf.reduce((s, x) => s + (x.distanzKm ?? 0), 0), hm: lauf.reduce((s, x) => s + (x.hmAuf ?? 0), 0), n: a.length };
+  });
+  html += `<section class="karte"><div class="label">Umfang je Woche</div>
+    <table><tr><th>Woche ab</th><th>Std</th><th>Lauf-km</th><th>Hm+</th><th>Einh.</th></tr>
+    ${wochen.map((w) => `<tr><td>${datumKurz(w.start)}</td><td>${zahl(w.std)}</td><td>${zahl(w.km)}</td><td>${Math.round(w.hm)}</td><td>${w.n}</td></tr>`).join("")}
+    </table></section>`;
+
+  // Renn-Check: Effort-km pro Stunde bei Läufen draußen
+  const laeufe = akts28.filter((a) => (a.sport === "trail" || a.sport === "lauf") && a.distanzKm && a.dauerMin >= 45);
+  const laengster = [...laeufe].sort((a, b) => b.dauerMin - a.dauerMin)[0];
+  const ekmh = (a: Aktivitaet) => (a.distanzKm! + (a.hmAuf ?? 0) / 100) / (a.dauerMin / 60);
+  const schnitt = laeufe.length ? laeufe.reduce((s, a) => s + ekmh(a), 0) / laeufe.length : null;
+  html += `<section class="karte"><div class="label">Renn-Check: 100 km unter 16 h</div>
+    <table>
+      <tr><td>Nötiges Tempo im Rennen</td><td>8,9 Effort-km/h</td></tr>
+      <tr><td>Dein Schnitt (Läufe ab 45 min, 4 Wochen)</td><td>${schnitt == null ? "–" : `${zahl(schnitt)} Effort-km/h`}</td></tr>
+      <tr><td>Längster Lauf (4 Wochen)</td><td>${laengster ? `${dauerText(laengster.dauerMin)} · ${zahl(laengster.distanzKm!)} km · ${laengster.hmAuf ?? 0} Hm` : "–"}</td></tr>
+    </table>
+    <p class="leise klein">Effort-km = km + Höhenmeter bergauf ÷ 100. Das Rennen hat etwa 142 Effort-km. Im Training läufst du kürzer und frischer, dein Schnitt sollte deshalb deutlich über 8,9 liegen. Pausen an Verpflegungsstellen kommen im Rennen noch dazu.</p></section>`;
+  return html;
+}
+
 // ---------- Rendern ----------
 function render() {
-  const f: Record<Ansicht, () => string> = { heute: ansichtHeute, checkin: ansichtCheckin, woche: ansichtWoche, fortschritt: ansichtFortschritt, mehr: ansichtMehr };
+  const f: Record<Ansicht, () => string> = { heute: ansichtHeute, checkin: ansichtCheckin, woche: ansichtWoche, fortschritt: ansichtFortschritt, profil: ansichtProfil, mehr: ansichtMehr };
   app.innerHTML = f[ansicht]();
   nav.querySelectorAll("button").forEach((b) => b.setAttribute("aria-current", String(b.dataset.ziel === ansicht || (ansicht === "checkin" && b.dataset.ziel === "heute"))));
   if (ansicht === "mehr") nachRenderMehr();

@@ -67,3 +67,14 @@ describe("Trainingseffekt aus Garmin", () => {
     expect(g.aktivitaeten[0]).toMatchObject({ name: "Frankfurt Laufen", effektLabel: "AEROBIC_BASE", effektAerob: 2.8, effektAnaerob: 0.3 });
   });
 });
+
+describe("Pulszonen und VO2max", () => {
+  it("liest Pulszonen je Sportart und VO2max allgemein und Rad", () => {
+    const g = werteGarminAus([
+      [{ sport: "DEFAULT", trainingMethod: "HR_RESERVE", zone1Floor: 110, zone2Floor: 128, zone3Floor: 146, zone4Floor: 163, zone5Floor: 178, maxHeartRateUsed: 195, restingHeartRateUsed: 47, lactateThresholdHeartRateUsed: 172 }],
+      [{ generic: { calendarDate: "2027-01-10", sport: "RUNNING", vo2MaxPreciseValue: 52.4, vo2MaxValue: 52 }, cycling: { calendarDate: "2027-01-10", sport: "CYCLING", vo2MaxValue: 50 } }],
+    ]);
+    expect(g.hfZonen).toEqual([{ sport: "DEFAULT", methode: "HR_RESERVE", untergrenzen: [110, 128, 146, 163, 178], max: 195, ruhe: 47, schwelle: 172 }]);
+    expect(g.tageswerte).toEqual([{ datum: "2027-01-10", vo2max: 52.4, vo2maxRad: 50 }]);
+  });
+});

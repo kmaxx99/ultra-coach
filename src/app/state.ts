@@ -6,7 +6,7 @@ import { einheitAm, planeWocheUm } from "../engine/replan";
 import { plusTage } from "../engine/datum";
 import { gesamtPlan } from "../plan/macroplan";
 import { alle, entferne, hole, speichere } from "./db";
-import type { GarminDaten } from "./garmin";
+import type { GarminDaten, HfZonen } from "./garmin";
 
 export interface Daten {
   checkins: CheckIn[];
@@ -15,6 +15,7 @@ export interface Daten {
   plan: Einheit[];
   empfehlungen: Empfehlung[];
   konfig: RegelKonfig;
+  hfZonenVerlauf: (HfZonen & { datum: string })[];
 }
 
 /** Heutiges Datum in Ortszeit. Für Tests: ?datum=YYYY-MM-DD in der Adresse. */
@@ -33,11 +34,12 @@ export function mischePlan(basis: Einheit[], aenderungen: Einheit[]): Einheit[] 
 }
 
 export async function ladeDaten(): Promise<Daten> {
-  const [checkins, tageswerte, aktivitaeten, aenderungen, empfehlungen, k] = await Promise.all([
+  const [checkins, tageswerte, aktivitaeten, aenderungen, empfehlungen, k, z] = await Promise.all([
     alle<CheckIn>("checkin"), alle<Tageswerte>("tageswerte"), alle<Aktivitaet>("aktivitaet"),
     alle<Einheit>("plan"), alle<Empfehlung>("empfehlung"), hole<{ key: string; wert: RegelKonfig }>("einstellung", "konfig"),
+    hole<{ key: string; wert: (HfZonen & { datum: string })[] }>("einstellung", "hfzonen"),
   ]);
-  return { checkins, tageswerte, aktivitaeten, plan: mischePlan(gesamtPlan(), aenderungen), empfehlungen, konfig: { ...STANDARD_KONFIG, ...(k?.wert ?? {}) } };
+  return { checkins, tageswerte, aktivitaeten, plan: mischePlan(gesamtPlan(), aenderungen), empfehlungen, konfig: { ...STANDARD_KONFIG, ...(k?.wert ?? {}) }, hfZonenVerlauf: z?.wert ?? [] };
 }
 
 export const geplantAm = (d: Daten, datum: string) => einheitAm(d.plan, datum);
@@ -81,6 +83,16 @@ export async function uebernehmeGarmin(g: GarminDaten, heuteDatum: string): Prom
   for (const t of g.tageswerte) {
     const neu = { ...(alt.get(t.datum) ?? {}), ...Object.fromEntries(Object.entries(t).filter(([, v]) => v != null)) } as Tageswerte;
     await speichere("tageswerte", neu);
+  }
+  // Pulszonen: neuen Stand nur speichern, wenn er sich vom letzten Stand derselben Sportart unterscheidet.
+  if (g.hfZonen.length) {
+    const verlauf = [...d.hfZonenVerlauf];
+    for (const z of g.hfZonen) {
+      const letzter = [...verlauf].reverse().find((x) => x.sport === z.sport);
+      const gleich = letzter && JSON.stringify({ ...letzter, datum: "" }) === JSON.stringify({ ...z, datum: "" });
+      if (!gleich) verlauf.push({ ...z, datum: heuteDatum });
+    }
+    await speichere("einstellung", { key: "hfzonen", wert: verlauf });
   }
   const garminTage = new Set(g.aktivitaeten.map((a) => a.datum));
   for (const a of d.aktivitaeten) if (a.quelle === "manuell" && garminTage.has(a.datum)) await entferne("aktivitaet", a.id!);

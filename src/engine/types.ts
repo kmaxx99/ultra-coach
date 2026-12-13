@@ -25,6 +25,8 @@ export interface Tageswerte {
   ruhepuls?: number;
   hrv?: number;                 // nächtlicher Schnitt (ms)
   schlafS?: number;
+  vo2max?: number;              // Garmin VO2max allgemein (Laufen)
+  vo2maxRad?: number;           // Garmin VO2max Rad
 }
 
 export interface Aktivitaet {

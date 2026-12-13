@@ -8,6 +8,9 @@
 //   Einheit activities/search: activityId, activityType.typeKey, startTimeLocal, duration (s),
 //           distance (m), elevationGain, elevationLoss, hrTimeInZone_1..5 (s),
 //           activityName, trainingEffectLabel, aerobicTrainingEffect, anaerobicTrainingEffect
+//   Zonen   heartRateZones/v2: sport, trainingMethod, zone1Floor..zone5Floor, maxHeartRateUsed,
+//           restingHeartRateUsed, lactateThresholdHeartRateUsed
+//   VO2max  maxmet/daily: generic|cycling.calendarDate, vo2MaxPreciseValue, vo2MaxValue
 import type { Aktivitaet, Sport, Tageswerte } from "../engine/types";
 
 type Obj = Record<string, unknown>;
@@ -69,11 +72,13 @@ export function sportAusGarmin(typeKey: string): Sport {
   return "sonstiges";
 }
 
-export interface GarminDaten { tageswerte: Tageswerte[]; aktivitaeten: Aktivitaet[] }
+export interface HfZonen { sport: string; methode?: string; untergrenzen: number[]; max?: number; ruhe?: number; schwelle?: number }
+export interface GarminDaten { tageswerte: Tageswerte[]; aktivitaeten: Aktivitaet[]; hfZonen: HfZonen[] }
 
 export function werteGarminAus(werte: unknown[]): GarminDaten {
   const tage = new Map<string, Tageswerte>();
   const akts = new Map<string, Aktivitaet>();
+  const zonen = new Map<string, HfZonen>();
   const tag = (d: string): Tageswerte => {
     let t = tage.get(d);
     if (!t) { t = { datum: d }; tage.set(d, t); }
@@ -98,6 +103,21 @@ export function werteGarminAus(werte: unknown[]): GarminDaten {
     // Ruhepuls (Tageszusammenfassung oder dailyHeartRate)
     if (d && istObj(v.heartRate) && zahl(v.heartRate.restingValue) != null) tag(d).ruhepuls = zahl(v.heartRate.restingValue);
     if (d && zahl(v.restingHeartRate) != null && tage.get(d)?.ruhepuls == null) tag(d).ruhepuls = zahl(v.restingHeartRate);
+    // VO2max (maxmet: Objekte generic und cycling mit eigenem calendarDate)
+    const vo2 = zahl(v.vo2MaxPreciseValue) ?? zahl(v.vo2MaxValue);
+    if (d && vo2 != null) {
+      if (String(v.sport ?? "").toUpperCase().includes("CYCL")) tag(d).vo2maxRad = vo2; else tag(d).vo2max = vo2;
+    }
+    // Pulszonen
+    if (zahl(v.zone1Floor) != null && zahl(v.zone5Floor) != null) {
+      const sport = typeof v.sport === "string" ? v.sport : "DEFAULT";
+      zonen.set(sport, {
+        sport, methode: typeof v.trainingMethod === "string" ? v.trainingMethod : undefined,
+        untergrenzen: [1, 2, 3, 4, 5].map((i) => zahl(v[`zone${i}Floor`]) ?? 0),
+        max: zahl(v.maxHeartRateUsed), ruhe: zahl(v.restingHeartRateUsed), schwelle: zahl(v.lactateThresholdHeartRateUsed),
+      });
+      return;
+    }
     // Einheit
     const typ = istObj(v.activityType) ? v.activityType.typeKey : undefined;
     const start = datum(v.startTimeLocal) ?? datum(v.startTimeGMT);
@@ -122,9 +142,9 @@ export function werteGarminAus(werte: unknown[]): GarminDaten {
   };
   werte.forEach((w) => besuche(w, 0));
 
-  const tageswerte = [...tage.values()].filter((t) => t.hrv != null || t.ruhepuls != null || t.schlafS != null).sort((a, b) => a.datum.localeCompare(b.datum));
+  const tageswerte = [...tage.values()].filter((t) => t.hrv != null || t.ruhepuls != null || t.schlafS != null || t.vo2max != null || t.vo2maxRad != null).sort((a, b) => a.datum.localeCompare(b.datum));
   const aktivitaeten = [...akts.values()].sort((a, b) => a.datum.localeCompare(b.datum));
-  return { tageswerte, aktivitaeten };
+  return { tageswerte, aktivitaeten, hfZonen: [...zonen.values()] };
 }
 
 /** Form der Übergabe ohne Werte: je Teil Typ, Anzahl und die ersten Feldnamen. Für die Fehlersuche. */
