@@ -121,3 +121,16 @@ export function werteGarminAus(werte: unknown[]): GarminDaten {
   const aktivitaeten = [...akts.values()].sort((a, b) => a.datum.localeCompare(b.datum));
   return { tageswerte, aktivitaeten };
 }
+
+/** Form der Übergabe ohne Werte: je Teil Typ, Anzahl und die ersten Feldnamen. Für die Fehlersuche. */
+export function beschreibeForm(werte: unknown[]): string[] {
+  const felder = (o: Obj) => Object.keys(o).slice(0, 8).join(", ");
+  return werte.map((v, i) => {
+    if (Array.isArray(v)) return `${i + 1}. Liste mit ${v.length} Einträgen: ${istObj(v[0]) ? felder(v[0]) : typeof v[0]}`;
+    if (istObj(v)) {
+      const inner = Object.entries(v).filter(([, x]) => Array.isArray(x)).map(([k, x]) => `${k}[${(x as unknown[]).length}]`).join(", ");
+      return `${i + 1}. Objekt: ${felder(v)}${inner ? ` · Listen: ${inner}` : ""}`;
+    }
+    return `${i + 1}. ${typeof v}`;
+  });
+}

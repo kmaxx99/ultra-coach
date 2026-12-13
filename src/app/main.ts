@@ -4,11 +4,11 @@ import { STANDARD_KONFIG, type RegelKonfig } from "../engine/config";
 import { acwr, baseline, last, laufMech } from "../engine/metrics";
 import { plusTage, tageZwischen, wochenStart } from "../engine/datum";
 import { MAKROPLAN, RENNTAG, wocheZu } from "../plan/macroplan";
-import { exportiere, importiere, loescheAlles, speichere } from "./db";
+import { exportiere, hole, importiere, loescheAlles, speichere } from "./db";
 import { berechneEmpfehlung, geplantAm, heute, ladeDaten, setzeStatus, speichereAktivitaet, uebernehmeGarmin, type Daten } from "./state";
-import { leseHash, werteGarminAus } from "./garmin";
+import { beschreibeForm, leseHash, werteGarminAus } from "./garmin";
 
-const VERSION = "M6 · 2";
+const VERSION = "M6 · 3";
 type Ansicht = "heute" | "checkin" | "woche" | "fortschritt" | "mehr";
 
 let daten: Daten;
@@ -295,6 +295,10 @@ function ansichtMehr() {
     <p class="leise">Tipp: Exportiere einmal pro Woche und lege die Datei in „Dateien“ ab. Safari kann Daten löschen, wenn du die Seite lange nicht öffnest.</p>
   </section>
   <section class="karte">
+    <div class="label">Letzte Garmin-Übergabe</div>
+    <div id="diagnose" class="leise klein-text">Keine Übergabe gespeichert.</div>
+  </section>
+  <section class="karte">
     <div class="label">Regel-Schwellen</div>
     <p class="leise">Diese Werte steuern die Empfehlung. Erklärung siehe <a href="https://github.com/kmaxx99/ultra-coach/blob/main/docs/regeln.md">Regeln</a>.</p>
     <form id="konfig">
@@ -325,6 +329,11 @@ function nachRenderMehr() {
   if (navigator.storage?.persisted) {
     navigator.storage.persisted().then((p) => { sp.innerHTML = p ? "Dauerhafter Speicher: ja" : 'Dauerhafter Speicher: nein. <button class="leise-knopf inline" data-aktion="persist">Anfordern</button>'; });
   } else sp.textContent = "Dauerhafter Speicher: unbekannt";
+  hole<{ key: string; wert: { zeit: string; laenge: number; teile: number; form: string[] } }>("einstellung", "diagnose").then((d) => {
+    if (!d) return;
+    const w = d.wert;
+    document.getElementById("diagnose")!.innerHTML = `${esc(w.zeit.slice(0, 16).replace("T", " "))} · ${w.laenge} Zeichen · ${w.teile} Teile<ol>${w.form.map((f) => `<li>${esc(f.replace(/^\d+\. /, ""))}</li>`).join("")}</ol>`;
+  });
   // Schwachstellen-Knöpfe markieren
   app.querySelectorAll<HTMLButtonElement>('[data-feld="schwachstelle"]').forEach((b) => b.setAttribute("aria-pressed", String(daten.konfig.schwachstellen.includes(b.dataset.wert!))));
   document.getElementById("konfig")!.addEventListener("submit", async (ev) => {
@@ -495,6 +504,7 @@ async function pruefeUebergabe(): Promise<string> {
   try {
     const werte = await leseHash(hash);
     if (!werte) return "";
+    await speichere("einstellung", { key: "diagnose", wert: { zeit: new Date().toISOString(), laenge: hash.length, teile: werte.length, form: beschreibeForm(werte) } });
     const g = werteGarminAus(werte);
     if (!g.tageswerte.length && !g.aktivitaeten.length) return "Garmin-Übergabe angekommen, aber keine bekannten Werte gefunden.";
     return await uebernehmeGarmin(g, heute());
