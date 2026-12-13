@@ -95,7 +95,10 @@ export async function uebernehmeGarmin(g: GarminDaten, heuteDatum: string): Prom
   // Gibt es heute schon einen Check-in, wird die Empfehlung mit den neuen Werten neu berechnet.
   const checkin = d.checkins.find((c) => c.datum === heuteDatum);
   if (checkin) await berechneEmpfehlung(await ladeDaten(), checkin);
-  const teile = [`${g.tageswerte.length} ${g.tageswerte.length === 1 ? "Tag" : "Tage"} Werte`, `${g.aktivitaeten.length} ${g.aktivitaeten.length === 1 ? "Einheit" : "Einheiten"}`];
+  const n = (f: "schlafS" | "hrv" | "ruhepuls") => g.tageswerte.filter((t) => t[f] != null).length;
+  const teile = [`Schlaf ${n("schlafS")} Tage`, `HRV ${n("hrv")} Tage`, `Ruhepuls ${n("ruhepuls")} Tage`, `${g.aktivitaeten.length} ${g.aktivitaeten.length === 1 ? "Einheit" : "Einheiten"}`];
+  const erster = [...g.tageswerte, ...g.aktivitaeten].reduce((m, x) => (x.datum < m ? x.datum : m), heuteDatum);
+  teile.push(`ab ${erster}`);
   if (erledigt) teile.push(`${erledigt} geplante Einheit${erledigt > 1 ? "en" : ""} als erledigt markiert`);
   return `Garmin-Daten übernommen: ${teile.join(", ")}.`;
 }

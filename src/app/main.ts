@@ -8,7 +8,7 @@ import { exportiere, importiere, loescheAlles, speichere } from "./db";
 import { berechneEmpfehlung, geplantAm, heute, ladeDaten, setzeStatus, speichereAktivitaet, uebernehmeGarmin, type Daten } from "./state";
 import { leseHash, werteGarminAus } from "./garmin";
 
-const VERSION = "M6 · 1";
+const VERSION = "M6 · 2";
 type Ansicht = "heute" | "checkin" | "woche" | "fortschritt" | "mehr";
 
 let daten: Daten;

@@ -157,7 +157,7 @@ export function empfehle(e: Eingabe): Empfehlung {
   if (!baselineOk) {
     if (datenlage === "gruen") datenlage = "gelb";
     z.keinSchluessel = true; z.keineIntensitaet = true;
-    treffer("baseline_kurz", `Erst ${baselineTage} Tage HRV- und Ruhepulswerte, nötig sind ${k.baselineMinTage}.`, "Vorsichtige Empfehlung ohne Schlüsseleinheit.");
+    treffer("baseline_kurz", `Erst ${baselineTage} ${baselineTage === 1 ? "Tag" : "Tage"} mit HRV und Ruhepuls, nötig sind ${k.baselineMinTage}.`, "Vorsichtige Empfehlung ohne Schlüsseleinheit.");
     z.hinweise.push(`Eingeschränkte Datenlage: erst ${baselineTage} von ${k.baselineMinTage} Tagen Vergleichswerte.`);
   } else if (!heute || heute.hrv == null || heute.ruhepuls == null) {
     if (datenlage === "gruen") datenlage = "gelb";
@@ -176,7 +176,7 @@ export function empfehle(e: Eingabe): Empfehlung {
 
   if (!geaendert && basis.istSchluessel) {
     treffer("schluessel_faellig", "Alle Signale im grünen Bereich und eine Schlüsseleinheit ist geplant.", "Schlüsseleinheit wie geplant.");
-  } else if (!geaendert) {
+  } else if (!geaendert && z.regeln.length === 0) {
     treffer("wie_geplant", "Keine Regel verlangt eine Änderung.", "Einheit wie geplant.");
   }
 
