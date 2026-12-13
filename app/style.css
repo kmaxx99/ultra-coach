@@ -127,3 +127,12 @@ nav button span { font-size: 1.2rem; line-height: 1; }
 nav button[aria-current="true"] { color: var(--blau); }
 .garmin { margin: -4px 0 12px; }
 .klein-text { font-size: .8rem; word-break: break-word; } .klein-text ol { padding-left: 18px; margin: 6px 0 0; }
+.liste .eintrag { display: flex; gap: 12px; padding: 9px 0; border-top: 1px solid var(--rand); }
+.liste .eintrag:first-child { border-top: 0; padding-top: 2px; }
+.liste .wt { width: 36px; font-weight: 700; text-align: center; flex: none; }
+.liste .wt small { display: block; font-weight: 400; color: var(--leise); font-size: .75rem; }
+.liste .inhalt { flex: 1; min-width: 0; }
+.liste .titel { font-weight: 600; }
+.liste .meta { color: var(--leise); font-size: .88rem; }
+.meta.klein, p.klein { font-size: .78rem; }
+.badge.ziel { background: #263a26; color: #b8e6b8; }

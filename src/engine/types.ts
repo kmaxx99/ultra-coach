@@ -38,6 +38,10 @@ export interface Aktivitaet {
   hmAb?: number;
   zonenSekunden?: number[];     // Z1..Z5
   rpe?: number;                 // 1..10
+  name?: string;                // Name aus Garmin
+  effektLabel?: string;         // Garmin trainingEffectLabel, z. B. AEROBIC_BASE
+  effektAerob?: number;         // Garmin aerobicTrainingEffect 0..5
+  effektAnaerob?: number;       // Garmin anaerobicTrainingEffect 0..5
 }
 
 export interface Einheit {

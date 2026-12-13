@@ -26,8 +26,8 @@ const erwarteAlles = (g: ReturnType<typeof werteGarminAus>) => {
     { datum: "2027-01-20", schlafS: 20500, hrv: 55, ruhepuls: 53 },
   ]);
   expect(g.aktivitaeten).toEqual([
-    { id: "g-111", quelle: "garmin", datum: "2027-01-17", sport: "trail", dauerMin: 136, distanzKm: 14.2, hmAuf: 512, hmAb: 499, zonenSekunden: [1200, 5400, 1300, 200, 0] },
-    { id: "g-112", quelle: "garmin", datum: "2027-01-19", sport: "rad", dauerMin: 55, distanzKm: undefined, hmAuf: undefined, hmAb: undefined, zonenSekunden: undefined },
+    { id: "g-111", quelle: "garmin", datum: "2027-01-17", sport: "trail", dauerMin: 136, distanzKm: 14.2, hmAuf: 512, hmAb: 499, zonenSekunden: [1200, 5400, 1300, 200, 0], name: undefined, effektLabel: undefined, effektAerob: undefined, effektAnaerob: undefined },
+    { id: "g-112", quelle: "garmin", datum: "2027-01-19", sport: "rad", dauerMin: 55, distanzKm: undefined, hmAuf: undefined, hmAb: undefined, zonenSekunden: undefined, name: undefined, effektLabel: undefined, effektAerob: undefined, effektAnaerob: undefined },
   ]);
 };
 
@@ -57,5 +57,13 @@ describe("Garmin-Übergabe aus dem Kurzbefehl", () => {
     expect(sportAusGarmin("stair_climbing")).toBe("stepper");
     expect(sportAusGarmin("strength_training")).toBe("kraft");
     expect(sportAusGarmin("yoga")).toBe("sonstiges");
+  });
+});
+
+describe("Trainingseffekt aus Garmin", () => {
+  it("übernimmt Name, Effekt-Label und Effektwerte", () => {
+    const g = werteGarminAus([{ activityId: 9, activityType: { typeKey: "running" }, startTimeLocal: "2027-01-10 08:00:00", duration: 3600,
+      activityName: "Frankfurt Laufen", trainingEffectLabel: "AEROBIC_BASE", aerobicTrainingEffect: 2.8, anaerobicTrainingEffect: 0.3 }]);
+    expect(g.aktivitaeten[0]).toMatchObject({ name: "Frankfurt Laufen", effektLabel: "AEROBIC_BASE", effektAerob: 2.8, effektAnaerob: 0.3 });
   });
 });

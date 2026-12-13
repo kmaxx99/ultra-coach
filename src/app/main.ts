@@ -8,7 +8,7 @@ import { exportiere, hole, importiere, loescheAlles, speichere } from "./db";
 import { berechneEmpfehlung, geplantAm, heute, ladeDaten, setzeStatus, speichereAktivitaet, uebernehmeGarmin, type Daten } from "./state";
 import { beschreibeForm, leseHash, werteGarminAus } from "./garmin";
 
-const VERSION = "M6 · 3";
+const VERSION = "M6 · 4";
 type Ansicht = "heute" | "checkin" | "woche" | "fortschritt" | "mehr";
 
 let daten: Daten;
@@ -72,6 +72,58 @@ function kopf(datum: string) {
   return `<header class="kopf"><div class="datum">${datumKurz(datum)}</div><div class="unter">${teil}${tage >= 0 ? ` · noch ${tage} Tage bis zum Rennen` : ""}</div></header>`;
 }
 
+const EFFEKT: Record<string, string> = {
+  RECOVERY: "Erholung", AEROBIC_BASE: "Grundlage", TEMPO: "Tempo", LACTATE_THRESHOLD: "Schwelle", THRESHOLD: "Schwelle",
+  VO2MAX: "VO2max", ANAEROBIC_CAPACITY: "Anaerobe Kapazität", SPEED: "Schnelligkeit", NO_BENEFIT: "kein Trainingseffekt",
+};
+
+/** Trainingsziel einer Einheit: Garmins eigenes Label, sonst abgeleitet aus der Zeit in den Pulszonen. */
+function trainingsziel(a: Aktivitaet): { text: string; quelle: string } {
+  if (a.effektLabel) return { text: EFFEKT[a.effektLabel] ?? a.effektLabel.replace(/_/g, " ").toLowerCase(), quelle: "Garmin" };
+  if (a.sport === "kraft") return { text: "Kraft", quelle: "Sportart" };
+  const z = a.zonenSekunden;
+  if (z) {
+    const summe = z.reduce((s, x) => s + x, 0) || 1;
+    const anteil = (i: number) => z[i]! / summe;
+    if (anteil(4) >= 0.05) return { text: "VO2max", quelle: "Pulszonen" };
+    if (anteil(3) >= 0.1) return { text: "Schwelle", quelle: "Pulszonen" };
+    if (anteil(2) >= 0.2) return { text: "Tempo", quelle: "Pulszonen" };
+    if (anteil(0) >= 0.6 && a.dauerMin <= 45) return { text: "Erholung", quelle: "Pulszonen" };
+    return { text: a.dauerMin >= 120 ? "Grundlage, lang" : "Grundlage", quelle: "Pulszonen" };
+  }
+  return { text: "unbekannt", quelle: "keine Pulsdaten" };
+}
+
+function letzteSiebenTage(d: string) {
+  const akts = daten.aktivitaeten.filter((a) => a.datum >= plusTage(d, -7) && a.datum <= d).sort((a, b) => b.datum.localeCompare(a.datum));
+  let html = `<section class="karte"><div class="label">Letzte 7 Tage</div>`;
+  if (!akts.length) return html + `<p class="leise">Keine Einheiten. Sie kommen mit dem Kurzbefehl von Garmin.</p></section>`;
+  html += `<div class="liste">`;
+  for (const a of akts) {
+    const ziel = trainingsziel(a);
+    const meta = [dauerText(a.dauerMin), a.distanzKm ? `${zahl(a.distanzKm)} km` : "", a.hmAuf ? `${a.hmAuf} Hm` : ""].filter(Boolean).join(" · ");
+    const effekt = a.effektAerob != null ? `Effekt aerob ${zahl(a.effektAerob)} · anaerob ${zahl(a.effektAnaerob ?? 0)}` : "";
+    html += `<div class="eintrag"><div class="wt">${datumKurz(a.datum).split(",")[0]}<small>${a.datum.slice(8)}.${a.datum.slice(5, 7)}.</small></div>
+      <div class="inhalt"><div class="titel">${esc(a.name ?? SPORT[a.sport])} <span class="badge ziel">${esc(ziel.text)}</span></div>
+      <div class="meta">${esc(meta)}</div>
+      <div class="meta klein">${esc([effekt, `Ziel laut ${ziel.quelle}`].filter(Boolean).join(" · "))}</div></div></div>`;
+  }
+  return html + `</div></section>`;
+}
+
+function naechsteDreiTage(d: string) {
+  let html = `<section class="karte"><div class="label">Nächste 3 Tage</div><div class="liste">`;
+  for (let i = 1; i <= 3; i++) {
+    const tag = plusTage(d, i);
+    const e = geplantAm(daten, tag);
+    const meta = e && e.sport !== "ruhe" ? [dauerText(e.dauerMin), zoneText(e)].filter(Boolean).join(" · ") : "";
+    html += `<div class="eintrag"><div class="wt">${datumKurz(tag).split(",")[0]}<small>${tag.slice(8)}.${tag.slice(5, 7)}.</small></div>
+      <div class="inhalt"><div class="titel">${esc(e?.titel ?? "Kein Training geplant")}${e?.istSchluessel ? ' <span class="badge schluessel">Schlüssel</span>' : ""}</div>
+      ${meta ? `<div class="meta">${esc(meta)}</div>` : ""}</div></div>`;
+  }
+  return html + `</div><p class="leise klein">Laut Plan. Am jeweiligen Morgen passt die App die Einheit nach deinen Werten an.</p></section>`;
+}
+
 function ansichtHeute() {
   const d = heute();
   const emp = daten.empfehlungen.find((e) => e.datum === d);
@@ -91,10 +143,10 @@ function ansichtHeute() {
       <p class="leise">Die Empfehlung für heute kommt nach deinem Check-in.</p>
       <button class="primaer gross" data-aktion="checkin">Check-in starten</button>
     </section>`;
-    return html;
+    return html + naechsteDreiTage(d) + letzteSiebenTage(d);
   }
   html += empfehlungHtml(emp, geplant);
-  return html;
+  return html + naechsteDreiTage(d) + letzteSiebenTage(d);
 }
 
 function empfehlungHtml(emp: Empfehlung, geplant?: Einheit) {

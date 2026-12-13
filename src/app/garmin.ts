@@ -6,7 +6,8 @@
 //   HRV     hrv/daily: hrvSummaries[].calendarDate, lastNightAvg
 //   Tag     v2/dailysummaries: data[].calendarDate, heartRate.restingValue
 //   Einheit activities/search: activityId, activityType.typeKey, startTimeLocal, duration (s),
-//           distance (m), elevationGain, elevationLoss, hrTimeInZone_1..5 (s)
+//           distance (m), elevationGain, elevationLoss, hrTimeInZone_1..5 (s),
+//           activityName, trainingEffectLabel, aerobicTrainingEffect, anaerobicTrainingEffect
 import type { Aktivitaet, Sport, Tageswerte } from "../engine/types";
 
 type Obj = Record<string, unknown>;
@@ -110,6 +111,10 @@ export function werteGarminAus(werte: unknown[]): GarminDaten {
         hmAuf: zahl(v.elevationGain) != null ? Math.round(zahl(v.elevationGain)!) : undefined,
         hmAb: zahl(v.elevationLoss) != null ? Math.round(zahl(v.elevationLoss)!) : undefined,
         zonenSekunden: zonen.some((s) => s > 0) ? zonen : undefined,
+        name: typeof v.activityName === "string" ? v.activityName : undefined,
+        effektLabel: typeof v.trainingEffectLabel === "string" ? v.trainingEffectLabel : undefined,
+        effektAerob: zahl(v.aerobicTrainingEffect),
+        effektAnaerob: zahl(v.anaerobicTrainingEffect),
       });
       return;
     }
