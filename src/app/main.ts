@@ -8,7 +8,7 @@ import { exportiere, hole, importiere, loescheAlles, speichere } from "./db";
 import { berechneEmpfehlung, geplantAm, heute, ladeDaten, setzeStatus, speichereAktivitaet, uebernehmeGarmin, type Daten } from "./state";
 import { beschreibeForm, leseHash, werteGarminAus } from "./garmin";
 
-const VERSION = "M6 · 5";
+const VERSION = "M6 · 6";
 type Ansicht = "heute" | "checkin" | "woche" | "fortschritt" | "profil" | "mehr";
 
 let daten: Daten;
@@ -54,7 +54,96 @@ function einheitKarte(e: Einheit, gross = false) {
     ${e.sport !== "ruhe" ? `<div class="meta">${esc(details)}</div>` : ""}
     ${e.struktur?.length ? `<ul class="struktur">${e.struktur.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>` : ""}
     ${e.ziel ? `<div class="ziel">${esc(e.ziel)}</div>` : ""}
+    ${deepPlan(e)}
   </div>`;
+}
+
+// ---------- Deep Dives ----------
+type ZonenStand = Daten["hfZonenVerlauf"][number];
+function zonenFuer(sport: string): ZonenStand | undefined {
+  const v = daten.hfZonenVerlauf;
+  const wunsch = ["lauf", "trail", "laufband_steigung"].includes(sport) ? "RUNNING" : sport === "rad" ? "CYCLING" : "DEFAULT";
+  const letzter = (sp: string) => [...v].reverse().find((z) => z.sport === sp);
+  return letzter(wunsch) ?? letzter("DEFAULT") ?? v[v.length - 1];
+}
+function pulsBereich(e: Einheit): string {
+  const z = zonenFuer(e.sport);
+  if (!z || e.zone === "-") return "";
+  const u = z.untergrenzen;
+  const ober = (zone: number) => (zone < 5 ? u[zone]! - 1 : z.max ?? u[4]! + 15);
+  const [von, bis] = e.zone === "Z1-Z2" ? [1, 2] : [Number(e.zone.slice(1)), Number(e.zone.slice(1))];
+  return `${u[von - 1]}–${ober(bis!)} Schläge/min`;
+}
+function zweck(e: Einheit): string {
+  const t = e.titel.toLowerCase();
+  if (e.sport === "ruhe") return "Erholung. Die Anpassung an das Training passiert in den Pausen, nicht im Training selbst.";
+  if (t.includes("ftp")) return "Bestimmt deine Leistung an der Schwelle auf dem Rad. Damit werden später die Wattbereiche für deine Radeinheiten festgelegt.";
+  if (t.includes("schwellentest")) return "Bestimmt deinen Puls an der Laktatschwelle beim Laufen. Damit werden deine Pulszonen genauer.";
+  if (t.includes("rennen")) return "Dein Rennen. Ruhig angehen, ab der ersten Stunde regelmäßig essen und trinken, bergab Kräfte sparen.";
+  if (t.includes("bergintervalle")) return "Bergauf-Kraft und Tempo an der Schwelle, ohne Stoßbelastung bergab. Das macht dich an den langen Anstiegen schneller.";
+  if (e.sport === "rad") return "Aerobe Grundlage ohne Stoßbelastung für Knie und Sehnen. Baut Ausdauer auf, ohne die Beine für die Läufe zu ermüden.";
+  if (e.sport === "stepper") return "Höhenmeter-Training unter der Woche. Kräftigt Oberschenkel und Waden für die Anstiege im Rennen.";
+  if (e.sport === "laufband_steigung") return "Lockere Laufkilometer mit Steigung. Gewöhnt Sehnen und Gelenke an das Laufen, bei wenig Belastung bergab.";
+  if (t.includes("lang")) return "Der wichtigste Lauf der Woche: Ausdauer, Fettstoffwechsel, Gelände und Verpflegung üben. Bergab gewöhnt er die Beine an die Belastung des Rennens.";
+  return "Lockere Kilometer im Gelände. Verbessert die Laufökonomie und gewöhnt die Beine ans Bergablaufen.";
+}
+function gefuehl(e: Einheit): string {
+  if (e.zone === "Z4" || e.zone === "Z5") return "In den harten Teilen Anstrengung 7–8 von 10: nur noch einzelne Wörter möglich. Dazwischen wirklich locker.";
+  if (e.zone === "Z3") return "Anstrengung 5–6 von 10: kurze Sätze möglich.";
+  if (e.zone === "Z1") return "Anstrengung 2–3 von 10: Du könntest dich die ganze Zeit unterhalten.";
+  return "Anstrengung 3–4 von 10: Unterhalten geht noch in ganzen Sätzen. Bergauf gehen ist erlaubt, wenn der Puls sonst über die Zone steigt.";
+}
+function praxis(e: Einheit): string[] {
+  const p: string[] = [];
+  if (e.sport === "laufband_steigung") p.push("Laufband: Steigung 5–12 %. Wähle das Tempo so, dass der Puls im Bereich bleibt, nicht umgekehrt.");
+  if (e.sport === "stepper") p.push("Stepper: gleichmäßiges Tempo, aufrecht stehen, nicht auf die Griffe stützen.");
+  if (e.sport === "rad") p.push("Rad: hohe Trittfrequenz (85–95 pro Minute), wenig Druck.");
+  if (e.sport === "trail" || e.sport === "lauf") p.push("Bergab kurze, schnelle Schritte und das Knie nicht durchstrecken. Steile Stücke darfst du gehen.");
+  if (e.struktur?.some((x) => x.toLowerCase().includes("kraft"))) {
+    p.push("Kraft 20 min, 2–3 Runden: 10 Ausfallschritte je Bein, 10 langsame Step-downs von einer Stufe je Bein, 15 Wadenheben, 15 Glute Bridges, 40 s Unterarmstütz, je 30 s Seitstütz. Langsam und kontrolliert, nur schmerzfrei.");
+  }
+  if (e.dauerMin >= 150) p.push("Verpflegung: ab der ersten Stunde 60–90 g Kohlenhydrate pro Stunde, dazu 400–700 ml Flüssigkeit. Das ist Training für den Renntag.");
+  else if (e.dauerMin >= 90) p.push("Verpflegung: ab 60 Minuten etwa 30–60 g Kohlenhydrate pro Stunde und genug trinken.");
+  return p;
+}
+function deepPlan(e: Einheit): string {
+  if (e.sport === "ruhe") return `<details class="deep"><summary>Details</summary><p>${esc(zweck(e))}</p></details>`;
+  const puls = pulsBereich(e);
+  const teile = [
+    `<div class="dd"><b>Wozu</b><p>${esc(zweck(e))}</p></div>`,
+    `<div class="dd"><b>Intensität</b><p>${esc(zoneText(e))}${puls ? `: ${esc(puls)}` : " (die Pulswerte erscheinen, sobald der Kurzbefehl deine Pulszonen mitschickt)"}. ${esc(gefuehl(e))}</p></div>`,
+    e.struktur?.length ? `<div class="dd"><b>Ablauf</b><ul>${e.struktur.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : "",
+    praxis(e).length ? `<div class="dd"><b>Praxis</b><ul>${praxis(e).map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : "",
+    `<div class="dd"><b>Abbrechen, wenn</b><p>Schmerz ab 4 von 10, jeder Schmerz am Knie, Schwindel, Brustschmerz. Trag die Einheit dann als „Abgebrochen“ ein.</p></div>`,
+  ];
+  return `<details class="deep"><summary>Details</summary>${teile.join("")}</details>`;
+}
+
+const ZONENFARBE = ["#a9d0ff", "#6fb0f7", "#338ced", "#1f6cc4", "#164f91"];
+function deepIst(a: Aktivitaet): string {
+  const teile: string[] = [];
+  const z = a.zonenSekunden;
+  if (z) {
+    const summe = z.reduce((s, x) => s + x, 0) || 1;
+    teile.push(`<div class="dd"><b>Zeit in den Pulszonen</b>
+      <div class="stapel" role="img" aria-label="Zonenverteilung">${z.map((x, i) => (x > 0 ? `<i style="flex:${x};background:${ZONENFARBE[i]}" title="Zone ${i + 1}"></i>` : "")).join("")}</div>
+      <table>${z.map((x, i) => `<tr><td><span class="punkt" style="background:${ZONENFARBE[i]}"></span>Zone ${i + 1}</td><td>${Math.round(x / 60)} min</td><td>${Math.round((x / summe) * 100)} %</td></tr>`).join("")}</table></div>`);
+  }
+  const l = last(a, daten.konfig);
+  const methode = { trimp: "aus der Zeit in den Pulszonen", rpe: "aus Dauer und Anstrengung", annahme: "geschätzt, ohne Pulsdaten" }[l.methode];
+  const werte: string[] = [`Belastung: ${Math.round(l.wert)} Punkte (${methode})`];
+  if (a.effektAerob != null) werte.push(`Garmin-Trainingseffekt: aerob ${zahl(a.effektAerob)}, anaerob ${zahl(a.effektAnaerob ?? 0)} von 5`);
+  if (a.distanzKm && ["lauf", "trail", "laufband_steigung"].includes(a.sport)) {
+    const pace = a.dauerMin / a.distanzKm;
+    werte.push(`Tempo: ${Math.floor(pace)}:${String(Math.round((pace % 1) * 60)).padStart(2, "0")} min/km`);
+    werte.push(`Effort-Tempo: ${zahl((a.distanzKm + (a.hmAuf ?? 0) / 100) / (a.dauerMin / 60))} Effort-km/h (Rennen braucht 8,9)`);
+  }
+  if (a.hmAuf || a.hmAb) werte.push(`Höhenmeter: +${a.hmAuf ?? 0} / −${a.hmAb ?? 0}`);
+  const plan = daten.plan.find((e) => e.datum === a.datum && e.sport !== "ruhe" && e.status !== "gestrichen");
+  if (plan) werte.push(`Plan an dem Tag: ${plan.titel}, ${dauerText(plan.dauerMin)} (${STATUS[plan.status]})`);
+  teile.push(`<div class="dd"><b>Kennzahlen</b><ul>${werte.map((w) => `<li>${esc(w)}</li>`).join("")}</ul></div>`);
+  if (a.rpe) teile.push(`<div class="dd"><b>Deine Angabe</b><p>Anstrengung ${a.rpe} von 10</p></div>`);
+  return `<details class="deep"><summary>Details</summary>${teile.join("")}</details>`;
 }
 
 const AMPEL = { gruen: ["●", "Datenlage gut"], gelb: ["▲", "Datenlage eingeschränkt"], rot: ["■", "Datenlage schlecht"] } as const;
@@ -106,7 +195,7 @@ function letzteSiebenTage(d: string) {
     html += `<div class="eintrag"><div class="wt">${datumKurz(a.datum).split(",")[0]}<small>${a.datum.slice(8)}.${a.datum.slice(5, 7)}.</small></div>
       <div class="inhalt"><div class="titel">${esc(a.name ?? SPORT[a.sport])} <span class="badge ziel">${esc(ziel.text)}</span></div>
       <div class="meta">${esc(meta)}</div>
-      <div class="meta klein">${esc([effekt, `Ziel laut ${ziel.quelle}`].filter(Boolean).join(" · "))}</div></div></div>`;
+      <div class="meta klein">${esc([effekt, `Ziel laut ${ziel.quelle}`].filter(Boolean).join(" · "))}</div>${deepIst(a)}</div></div>`;
   }
   return html + `</div></section>`;
 }
@@ -119,7 +208,7 @@ function naechsteDreiTage(d: string) {
     const meta = e && e.sport !== "ruhe" ? [dauerText(e.dauerMin), zoneText(e)].filter(Boolean).join(" · ") : "";
     html += `<div class="eintrag"><div class="wt">${datumKurz(tag).split(",")[0]}<small>${tag.slice(8)}.${tag.slice(5, 7)}.</small></div>
       <div class="inhalt"><div class="titel">${esc(e?.titel ?? "Kein Training geplant")}${e?.istSchluessel ? ' <span class="badge schluessel">Schlüssel</span>' : ""}</div>
-      ${meta ? `<div class="meta">${esc(meta)}</div>` : ""}</div></div>`;
+      ${meta ? `<div class="meta">${esc(meta)}</div>` : ""}${e ? deepPlan(e) : ""}</div></div>`;
   }
   return html + `</div><p class="leise klein">Laut Plan. Am jeweiligen Morgen passt die App die Einheit nach deinen Werten an.</p></section>`;
 }
@@ -246,6 +335,7 @@ function ansichtWoche() {
       <div class="wt">${datumKurz(e.datum).split(",")[0]}<small>${e.datum.slice(8)}.${e.datum.slice(5, 7)}.</small></div>
       <div class="inhalt"><div class="titel">${esc(e.titel)}${e.istSchluessel ? ' <span class="badge schluessel">Schlüssel</span>' : ""}</div>
         <div class="meta">${[dauerText(e.dauerMin), zoneText(e), e.status !== "geplant" ? STATUS[e.status] : ""].filter(Boolean).join(" · ")}</div>
+        ${weg ? "" : deepPlan(e)}
         ${offen ? `<div class="knoepfe klein"><button data-aktion="tag-erledigt" data-id="${esc(e.id)}">Erledigt</button><button data-aktion="tag-ausgelassen" data-id="${esc(e.id)}">Ausgelassen</button></div>` : ""}
       </div></div>`;
   }

@@ -150,3 +150,15 @@ nav button[aria-current="true"] { color: var(--blau); }
 .balkenzeile .zahl { width: 24px; text-align: right; font-variant-numeric: tabular-nums; }
 .unterlabel { font-weight: 600; margin: 10px 0 2px; }
 .unterlabel:first-of-type { margin-top: 0; }
+details.deep { margin-top: 6px; }
+details.deep > summary { color: var(--blau); font-size: .88rem; cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 4px; min-height: 32px; }
+details.deep > summary::-webkit-details-marker { display: none; }
+details.deep > summary::after { content: "›"; display: inline-block; transition: transform .15s; font-size: 1.1rem; }
+details.deep[open] > summary::after { transform: rotate(90deg); }
+details.deep .dd { margin: 6px 0 10px; color: var(--text); font-size: .9rem; }
+details.deep .dd b { display: block; font-size: .78rem; color: var(--leise); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 2px; }
+details.deep .dd p { margin: 0; }
+details.deep .dd ul { margin: 0; padding-left: 18px; }
+.stapel { display: flex; gap: 2px; height: 12px; border-radius: 4px; overflow: hidden; margin: 4px 0 6px; }
+.stapel i { display: block; }
+.punkt { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 6px; }

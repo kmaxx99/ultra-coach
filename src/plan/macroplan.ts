@@ -87,7 +87,7 @@ export function wochenEinheiten(w: PlanWoche): Einheit[] {
   const mi = w.test === "schwelle_lauf"
     ? einheit(tag(2), { sport: "laufband_steigung", titel: "Laufband: Schwellentest 30 min", dauerMin: Math.max(mitte, 50), zone: "Z4", istSchluessel: true, struktur: ["15 min Einlaufen", "30 min gleichmäßig hart bei 1 % Steigung", "5 min Auslaufen"], ziel: "Schwellenpuls bestimmen" })
     : zweiSchluessel
-      ? einheit(tag(2), { sport: "laufband_steigung", titel: "Laufband: Bergintervalle", dauerMin: mitte, zone: "Z4", istSchluessel: true, struktur: intervalle(w), distanzKm: Math.round(w.laufKm * 0.2) })
+      ? einheit(tag(2), { sport: "laufband_steigung", titel: "Laufband: Bergintervalle", dauerMin: mitte, zone: /^(Grundlage|Entlastung)/.test(w.phase) ? "Z3" : "Z4", istSchluessel: true, struktur: intervalle(w), distanzKm: Math.round(w.laufKm * 0.2) })
       : einheit(tag(2), { sport: "laufband_steigung", titel: "Laufband locker mit Steigung", dauerMin: mitte, zone: "Z1-Z2", istSchluessel: false, distanzKm: Math.round(w.laufKm * 0.2) });
 
   const doEinheit = einheit(tag(3), { sport: "stepper", titel: "Stepper + Kraft", dauerMin: mitte, zone: "Z1-Z2", istSchluessel: false, hmAuf: w.stepperHm, struktur: [`Stepper Z1-Z2, ca. ${w.stepperHm} Hm`, "Kraft 20 min (Beine, Rumpf)"] });
